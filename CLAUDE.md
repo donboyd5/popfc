@@ -7,8 +7,8 @@ Durable rules for anyone (human or AI) working in this repo. These are not prefe
 ## Git workflow
 
 1. **Never work directly on `main`.** All commits — code AND docs — land on dedicated branches and only reach `main` via a branch merge.
-2. **Code changes** go on a feature branch (`feat/...`, `fix/...`, etc.) in the primary working tree at `/home/donboyd5/Documents/python_projects/popfc/`.
-3. **Docs changes** (anything under `docs/`, plus root-level docs like `README.md` and this file) go on the long-lived `docs/main` branch via the worktree at `/home/donboyd5/Documents/python_projects/popfc/.worktree-docs/`. The worktree is always pinned to `docs/main`.
+2. **Code changes** go on a feature branch (`feat/...`, `fix/...`, etc.) in the primary working tree at `/home/donboyd5/Documents/code_projects/popfc/`.
+3. **Docs changes** (anything under `docs/`, plus root-level docs like `README.md` and this file) go on the long-lived `docs/main` branch via the worktree at `/home/donboyd5/Documents/code_projects/popfc/.worktree-docs/`. The worktree is always pinned to `docs/main`.
 4. **Merging to `main`** is solo-repo lightweight: fast-forward-merge the relevant branch into `main` locally and push when a phase or feature is genuinely finished. **Do not merge to `main` without the user's explicit go-ahead.** PRs are optional and only used when the user wants CI checks, the GitHub diff UI, or a formal review pause.
 5. **Push periodically.** Both feature branches and `docs/main` should be pushed to GitHub regularly so nothing important lives only on the local machine.
 6. **Never use destructive git commands** (`push --force`, `reset --hard`, `branch -D`, `clean -f`, `--no-verify`) without explicit user instruction. Investigate before deleting unfamiliar branches or files — they may be in-progress work.
@@ -16,8 +16,8 @@ Durable rules for anyone (human or AI) working in this repo. These are not prefe
 
 ## Repo layout
 
-- **Primary tree** (current branch usually `feat/...`): `/home/donboyd5/Documents/python_projects/popfc/`
-- **Docs worktree** (always on `docs/main`): `/home/donboyd5/Documents/python_projects/popfc/.worktree-docs/`
+- **Primary tree** (current branch usually `feat/...`): `/home/donboyd5/Documents/code_projects/popfc/`
+- **Docs worktree** (always on `docs/main`): `/home/donboyd5/Documents/code_projects/popfc/.worktree-docs/`
 - Both worktrees share the same `.git`; edits in one do not appear in the other until merged through `main`.
 
 ------------------------------------------------------------------------
@@ -53,5 +53,5 @@ Durable rules for anyone (human or AI) working in this repo. These are not prefe
 - How to actually run the forecast end-to-end: `docs/workflow.md`
 - Full plan, status, and phase breakdown: `docs/planning.md`
 - R-project reference materials (preserved): `docs/r_reference/`
-- Claude auto-memory (Claude's working notes, machine-local): `~/.claude/projects/-home-donboyd5-Documents-python-projects-popfc/memory/MEMORY.md`
+- Claude auto-memory (Claude's working notes, machine-local): `~/.claude/projects/-home-donboyd5-Documents-code-projects-popfc/memory/MEMORY.md`
 - Repo on GitHub: https://github.com/donboyd5/popfc

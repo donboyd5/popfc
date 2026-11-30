@@ -154,6 +154,14 @@ register(DownloadSpec(
 ))
 
 register(DownloadSpec(
+    name="census_pep_v2025_county_syasex_ny",
+    target=CENSUS_DIR / "2020-plus" / "cc-est2025-syasex-36.csv",
+    description="Census PEP V2025 — NY single-year-of-age × sex by county, 7/1/2020 to 7/1/2025",
+    source_url=f"{_PEP_BASE}/2020-2025/counties/asrh/cc-est2025-syasex-36.csv",
+    fetcher=_http_get_to_file,
+))
+
+register(DownloadSpec(
     name="census_pep_v2025_subcounty",
     target=CENSUS_DIR / "2020-plus" / "sub-est2025.csv",
     description="Census PEP V2025 — subcounty (incorporated places + MCDs) population, 7/1/2020 to 7/1/2025",

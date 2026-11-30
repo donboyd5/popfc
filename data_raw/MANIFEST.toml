@@ -7,10 +7,15 @@
 # size in bytes, on-disk mtime, and the source URL / download-spec name
 # when those are known.
 
-generated_at = "2026-05-26T22:44:03.745482+00:00"
-n_files = 102
-total_bytes = 467401833
+generated_at = "2026-11-30T19:04:56.684811+00:00"
+n_files = 125
+total_bytes = 472797933
 
+
+[file."data_raw/acs/2009/B01001_state36_in_county_115_county_subdivision.json"]
+sha256 = "76d3b7145198b6a105e99cf7d3861100cfcb719c03947baffce8cda33c3677d0"
+size_bytes = 22057
+mtime = "2026-05-27T21:39:11.603787+00:00"
 
 [file."data_raw/acs/2009/B01001_state36_in_county_all_county_subdivision.json"]
 sha256 = "f75fd7857a68c94b26a61f0ec6d5427548f4952f37a69473ad12df2e2a8a714e"
@@ -22,6 +27,11 @@ sha256 = "f3330551b84f08df09e994e29c9b9917a79b1c2c0c53e304df42e81aa6b89eaa"
 size_bytes = 4155170
 mtime = "2026-05-26T19:36:06.998447+00:00"
 
+[file."data_raw/acs/2010/B01001_state36_in_county_115_county_subdivision.json"]
+sha256 = "d0a084d286626bbec0d80c1103c17517b427665629de2ae103bf31ddb4462b89"
+size_bytes = 22038
+mtime = "2026-05-27T21:39:12.397777+00:00"
+
 [file."data_raw/acs/2010/B01001_state36_in_county_all_county_subdivision.json"]
 sha256 = "8aebe2c2c8e02ed4e99d175b51ec2a10f2924155b0610b3e60aafd35328459dc"
 size_bytes = 1165237
@@ -31,6 +41,11 @@ mtime = "2026-05-26T19:36:08.397576+00:00"
 sha256 = "2c0bc57025f027b485cf77a58485918efbe534de26debbce72e8797857c765b2"
 size_bytes = 7819144
 mtime = "2026-05-26T19:36:08.861288+00:00"
+
+[file."data_raw/acs/2011/B01001_state36_in_county_115_county_subdivision.json"]
+sha256 = "3dd01bc47b7ef72504b7bac6841dc4d7a3c64389b9591b7d0bdec36d53f10057"
+size_bytes = 22010
+mtime = "2026-05-27T21:39:13.204110+00:00"
 
 [file."data_raw/acs/2011/B01001_state36_in_county_all_county_subdivision.json"]
 sha256 = "3d54f0bebcf7defd081626376b31d20339c53e177e74d575cf0123f5a1df3a21"
@@ -42,6 +57,11 @@ sha256 = "51ffdc6a8e2ae5418cd9ec0f75085712f91d00f2f9e1287106b0df5590a66719"
 size_bytes = 7863543
 mtime = "2026-05-26T19:36:10.716318+00:00"
 
+[file."data_raw/acs/2012/B01001_state36_in_county_115_county_subdivision.json"]
+sha256 = "f46699dc62b1c1c866e4960e8096e16f3c2dc872330e09e11f6c6fb07fcaca89"
+size_bytes = 22040
+mtime = "2026-05-27T21:39:13.977531+00:00"
+
 [file."data_raw/acs/2012/B01001_state36_in_county_all_county_subdivision.json"]
 sha256 = "043a9d3735c19e936d6e938f682ead75c9ad2d59bdf2a9af7a4b51f2268546a2"
 size_bytes = 1162806
@@ -51,6 +71,11 @@ mtime = "2026-05-26T19:36:12.105004+00:00"
 sha256 = "e3e5cd2297799f0705a04679c23d804f3a8de94d6d2ed41373b925542614ec24"
 size_bytes = 8355455
 mtime = "2026-05-26T19:36:12.562606+00:00"
+
+[file."data_raw/acs/2013/B01001_state36_in_county_115_county_subdivision.json"]
+sha256 = "e93d932eb92a2b17b6f1a0f4df83f8e0de0bddeee4c3b994e5f3ec42ecb649d3"
+size_bytes = 22038
+mtime = "2026-05-27T21:39:15.022472+00:00"
 
 [file."data_raw/acs/2013/B01001_state36_in_county_all_county_subdivision.json"]
 sha256 = "2a997f3be0efe1284cea1fc174189c3aaf5b32a2599234bc0adbb59216dc1db8"
@@ -62,6 +87,11 @@ sha256 = "48f7a70ee3b66e79f7dd83af811056fe767ff77fec71e3857ee73d6b88500a38"
 size_bytes = 8417403
 mtime = "2026-05-26T19:36:14.447143+00:00"
 
+[file."data_raw/acs/2014/B01001_state36_in_county_115_county_subdivision.json"]
+sha256 = "0b12a651692635af72611adca1edb6a43dd2d2366ddc75fbf3d95b2d51b06ac2"
+size_bytes = 22054
+mtime = "2026-05-27T21:39:15.849375+00:00"
+
 [file."data_raw/acs/2014/B01001_state36_in_county_all_county_subdivision.json"]
 sha256 = "b3dc4f93def930e8bb2c733384ea6e0e87b8d1822f7fc14442cedcdfae09516a"
 size_bytes = 1163181
@@ -71,6 +101,11 @@ mtime = "2026-05-26T19:36:15.931406+00:00"
 sha256 = "ac646f58d86fb504a2dca501f7369926e7cb4036bb05ec64c0954662ca4c2bda"
 size_bytes = 8420906
 mtime = "2026-05-26T19:36:16.386880+00:00"
+
+[file."data_raw/acs/2015/B01001_state36_in_county_115_county_subdivision.json"]
+sha256 = "293ebcf6ff6644756376b996c392d4c4cf456db0bafe6e9e387168a09bceb3e9"
+size_bytes = 22047
+mtime = "2026-05-27T21:39:16.585770+00:00"
 
 [file."data_raw/acs/2015/B01001_state36_in_county_all_county_subdivision.json"]
 sha256 = "b3771cfbb7b28c98ee2d9e2992a1c031a0d4b630b1c423d278a9ead465cd202c"
@@ -82,6 +117,11 @@ sha256 = "9caf26b4b4bd124336e09cf1ff3077e5b18dcd9342ee8110bb5a3fba3d1f356b"
 size_bytes = 8477221
 mtime = "2026-05-26T19:36:18.383783+00:00"
 
+[file."data_raw/acs/2016/B01001_state36_in_county_115_county_subdivision.json"]
+sha256 = "81eaa83a10759d403691188ee040fa673ab1329ccb672cbe507dfe20f37185e2"
+size_bytes = 22040
+mtime = "2026-05-27T21:39:17.404445+00:00"
+
 [file."data_raw/acs/2016/B01001_state36_in_county_all_county_subdivision.json"]
 sha256 = "e7725f1acd0415ea036901ad4ecfe7e127cdda92a4cf0b5a42b23559efa000c1"
 size_bytes = 1162895
@@ -92,6 +132,11 @@ sha256 = "3e57215b5047ef72ad8979a388353b0b7ec9a5024e021e9b5994cc91aebd65f6"
 size_bytes = 8493959
 mtime = "2026-05-26T19:36:20.236664+00:00"
 
+[file."data_raw/acs/2017/B01001_state36_in_county_115_county_subdivision.json"]
+sha256 = "08825476c931d20f35508c4fbc00878d960de441dcd10cb5218d3d4c30734544"
+size_bytes = 22048
+mtime = "2026-05-27T21:39:18.206471+00:00"
+
 [file."data_raw/acs/2017/B01001_state36_in_county_all_county_subdivision.json"]
 sha256 = "96a9f62b1f7cdc0832eb9b9e0fa5cc8de39aa6ba4f35b29fa87f11b34f03a33b"
 size_bytes = 1163124
@@ -101,6 +146,11 @@ mtime = "2026-05-26T19:36:21.746746+00:00"
 sha256 = "2fb73c3bc0e8a2926bcbc178a13ef8cbdbdb9b0cfb4d4b51354ec9ade33186a8"
 size_bytes = 9324657
 mtime = "2026-05-26T19:36:22.254735+00:00"
+
+[file."data_raw/acs/2018/B01001_state36_in_county_115_county_subdivision.json"]
+sha256 = "e4d8bbc7158640c57fa966031fc2b6e5c7630cdb519a5a2a3c68693c54f9d9f4"
+size_bytes = 22061
+mtime = "2026-05-27T21:39:19.107110+00:00"
 
 [file."data_raw/acs/2018/B01001_state36_in_county_all_county_subdivision.json"]
 sha256 = "c8e48038de64c981cb6a0b88fb58f54b02604dae9f4bfb44159cfa6b633b228f"
@@ -127,6 +177,11 @@ sha256 = "824bb0c3f1b9ab2d4e7323a5fb184b8a4d15de1b7068e08bef01c6599c8bc574"
 size_bytes = 10036017
 mtime = "2026-05-23T09:40:42.672119+00:00"
 
+[file."data_raw/acs/2021/B01001_state36_in_county_115_county_subdivision.json"]
+sha256 = "7d54a3b26df123a4d028b6ab6e489bd3485777900e4e3763cc807976a4a95668"
+size_bytes = 22049
+mtime = "2026-05-27T21:39:20.081774+00:00"
+
 [file."data_raw/acs/2021/B01001_state36_in_county_all_county_subdivision.json"]
 sha256 = "46fbb1a2ecdbe50080d276868e2e016628287238425cf87d41c19872c9ab9513"
 size_bytes = 1164524
@@ -136,6 +191,11 @@ mtime = "2026-05-26T19:36:25.356405+00:00"
 sha256 = "5f03e6389a716e1b1ac35ad1d45a587449dba666ebb8895d911bd7763fcef160"
 size_bytes = 10318785
 mtime = "2026-05-26T19:36:26.002530+00:00"
+
+[file."data_raw/acs/2022/B01001_state36_in_county_115_county_subdivision.json"]
+sha256 = "bdddd07d8b8dd20f367716fbadf9eeb0b668bfa2b1532125e6d2c7206537e35a"
+size_bytes = 22068
+mtime = "2026-05-27T21:39:20.990637+00:00"
 
 [file."data_raw/acs/2022/B01001_state36_in_county_all_county_subdivision.json"]
 sha256 = "c696d40cb9e64e555d95518ba613d0a7d4f8512b6628a27e5c9f0a61076b034f"
@@ -147,10 +207,20 @@ sha256 = "bf9d10f20ac15cb06986df35d6ababeb048633f6bd3963d53c6d09a83a5f208d"
 size_bytes = 10413505
 mtime = "2026-05-26T19:36:28.031198+00:00"
 
+[file."data_raw/acs/2023/B01001_state36_in_county_115_county_subdivision.json"]
+sha256 = "e81dd8938c6d9292956ae73266ec398f8753a696ca8fbb433c949a7b610d84a2"
+size_bytes = 22047
+mtime = "2026-05-27T21:39:21.837814+00:00"
+
 [file."data_raw/acs/2023/B01001_state36_in_county_all_county_subdivision.json"]
 sha256 = "a7bb81e5f245b3e48ecd9540eb85d5b1b32137d16bd3bf3f1e12ee8dc8a750a1"
 size_bytes = 1164676
 mtime = "2026-05-26T19:36:29.619538+00:00"
+
+[file."data_raw/acs/2023/B07001_state36_county.json"]
+sha256 = "d3a77e87473b85342755608d29de896392eba395a529b86bda85e75f5a39a63b"
+size_bytes = 140270
+mtime = "2026-05-27T10:20:02.712086+00:00"
 
 [file."data_raw/acs/2023/_variables.json"]
 sha256 = "64c771effa75cfe4e2c0e1c091af808ee20f1dd68e546b13d270d8542d9ebbe0"
@@ -200,12 +270,12 @@ mtime = "2026-05-22T10:48:03.904361+00:00"
 [file."data_raw/cdc/Bridged-Race Population Estimates 1990-2020 _WashingtonCounty.txt"]
 sha256 = "4675c5b090455ac301a2aae619aa579b3c09f2d06459851339dc7e1b650af2c4"
 size_bytes = 261238
-mtime = "2026-04-19T11:23:09.903300+00:00"
+mtime = "2026-05-27T09:51:16.180249+00:00"
 
 [file."data_raw/cdc/Bridged-Race Population Estimates 1990-2020_SaratogaWashington.txt"]
 sha256 = "ebbd42371f2319b45a6d156aec88a44991f28c552c7c653a3735f50a61314a01"
 size_bytes = 15228
-mtime = "2026-04-19T11:23:09.903300+00:00"
+mtime = "2026-05-27T09:51:16.180249+00:00"
 
 [file."data_raw/census/1970-1980/e7079co.zip"]
 sha256 = "f3e202bc69f795021d19bcd6d2a2d94adc24ee1b040a889a02ca1d873f91ae13"
@@ -264,6 +334,13 @@ mtime = "2026-05-24T22:59:31.162422+00:00"
 download_spec = "census_pep_v2024_county_syasex_ny"
 source_url = "https://www2.census.gov/programs-surveys/popest/datasets/2020-2024/counties/asrh/cc-est2024-syasex-36.csv"
 
+[file."data_raw/census/2020-plus/cc-est2025-syasex-36.csv"]
+sha256 = "867cd73f255d46b3429a4af24e337c3c86ad5b507521345b07423f9e7a5bf50a"
+size_bytes = 2144975
+mtime = "2026-11-30T18:51:58.886278+00:00"
+download_spec = "census_pep_v2025_county_syasex_ny"
+source_url = "https://www2.census.gov/programs-surveys/popest/datasets/2020-2025/counties/asrh/cc-est2025-syasex-36.csv"
+
 [file."data_raw/census/2020-plus/co-est2024-alldata.csv"]
 sha256 = "fc2c369e22e13bd16005ff8978af5d5d8f8d57694c429068f79cbf96c1de7f8d"
 size_bytes = 1772378
@@ -298,6 +375,36 @@ mtime = "2026-05-24T22:59:32.645741+00:00"
 download_spec = "census_pep_v2025_subcounty"
 source_url = "https://www2.census.gov/programs-surveys/popest/datasets/2020-2025/cities/totals/sub-est2025.csv"
 
+[file."data_raw/census/decennial/ny_cousub_2000.csv"]
+sha256 = "5fded5bc8ea49b5c4d4d9a47358a759a3d02adf10492418d3baa06d6396bb252"
+size_bytes = 62213
+mtime = "2026-06-06T12:20:11.531738+00:00"
+
+[file."data_raw/census/decennial/ny_cousub_2010.csv"]
+sha256 = "0cd0a6fe38f11361952ef64e16fffac91fc7d638fe848ca9041dba0fddc9aa73"
+size_bytes = 62303
+mtime = "2026-06-06T12:20:12.597632+00:00"
+
+[file."data_raw/census/decennial/ny_cousub_2020.csv"]
+sha256 = "d60d070f4a9eb206f9ce967dc6b384c7863f35aa90d4e58120391ddb190f68ac"
+size_bytes = 62293
+mtime = "2026-06-06T12:20:13.809657+00:00"
+
+[file."data_raw/census/decennial/ny_place_2000.csv"]
+sha256 = "e6a92b6fe80e4c22ed09bdfe8b20f8b71234f16d239dc852aae02ffa15876ae6"
+size_bytes = 45447
+mtime = "2026-06-06T12:20:12.021706+00:00"
+
+[file."data_raw/census/decennial/ny_place_2010.csv"]
+sha256 = "bd06bebe71273eb04b7048b99d451ce787782f03c0987cff3a72f1a2ea5ea63a"
+size_bytes = 51010
+mtime = "2026-06-06T12:20:13.255220+00:00"
+
+[file."data_raw/census/decennial/ny_place_2020.csv"]
+sha256 = "8002cef9c7750e90a71fd1f44d3d4184811025e3768769fd7c457294c56883f4"
+size_bytes = 55284
+mtime = "2026-06-06T12:20:14.505927+00:00"
+
 [file."data_raw/census/levels_components/cc-est2019-alldata.pdf"]
 sha256 = "3fc263c0a3dfaabad835e0b9c1daad4e7965221f47b195fc7e0aa83dd4ebe0aa"
 size_bytes = 25443
@@ -326,17 +433,17 @@ mtime = "2026-04-19T11:23:10.212189+00:00"
 [file."data_raw/cornell/Washington.pdf"]
 sha256 = "c985c3de6b2acac7100e8378fb88e3b6ff7c3c548c88d01c1ba2c53ae403a16d"
 size_bytes = 1611077
-mtime = "2026-04-19T11:23:10.216540+00:00"
+mtime = "2026-05-27T09:51:16.188306+00:00"
 
 [file."data_raw/cornell/padprojections115.xls"]
 sha256 = "3b8ef22221f913b7cb7c2b62f32186ee423ad0a5490ce90bc7e8c252f30b9336"
 size_bytes = 42835
-mtime = "2026-04-19T11:23:10.212189+00:00"
+mtime = "2026-05-27T09:51:16.188306+00:00"
 
 [file."data_raw/cornell/washington-county.csv"]
 sha256 = "31f75090756610159f577b24b0a234ed31f135555915e8ed7de6f7ee8fb17674"
 size_bytes = 333
-mtime = "2026-04-19T11:23:10.212189+00:00"
+mtime = "2026-05-27T09:51:16.188306+00:00"
 
 [file."data_raw/irs/11incyallagi.csv"]
 sha256 = "3d60138347fe3332a53e907483742fe0176f3533de44cfc0ac0ddbdbd9b46fbe"
@@ -390,63 +497,63 @@ source_url = "https://www.irs.gov/pub/irs-soi/countyoutflow2223.csv"
 [file."data_raw/nchs/life_tables/ny_2022_NY1.xlsx"]
 sha256 = "631caa5fbfdf287c11f062e7bb2d91035f5df4b1de8b0bf826f520bc2718f3ac"
 size_bytes = 20672
-mtime = "2026-05-22T14:13:24.404831+00:00"
+mtime = "2026-05-27T09:51:16.188306+00:00"
 download_spec = "nchs_ny_lt_2022_total"
 source_url = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/74-12/NY1.xlsx"
 
 [file."data_raw/nchs/life_tables/ny_2022_NY2.xlsx"]
 sha256 = "e103b773c61b8e5aa0460d6fd703989035e11beacbdc6e7f741642c24472f7de"
 size_bytes = 20815
-mtime = "2026-05-22T14:13:24.642431+00:00"
+mtime = "2026-05-27T09:51:16.188306+00:00"
 download_spec = "nchs_ny_lt_2022_male"
 source_url = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/74-12/NY2.xlsx"
 
 [file."data_raw/nchs/life_tables/ny_2022_NY3.xlsx"]
 sha256 = "6a3d5389ece82da8166222114293d9cb953d0eaf7cb43e2c03de2164e603c172"
 size_bytes = 20825
-mtime = "2026-05-22T14:13:24.902031+00:00"
+mtime = "2026-05-27T09:51:16.188306+00:00"
 download_spec = "nchs_ny_lt_2022_female"
 source_url = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/74-12/NY3.xlsx"
 
 [file."data_raw/nchs/life_tables/ny_2022_NY4.xlsx"]
 sha256 = "689927f121ecfceca274d0ec6a9ecf6a4e2099c0e6a9452ee1ac803076c001eb"
 size_bytes = 22589
-mtime = "2026-05-22T14:13:25.166031+00:00"
+mtime = "2026-05-27T09:51:16.188306+00:00"
 download_spec = "nchs_ny_lt_2022_se"
 source_url = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/74-12/NY4.xlsx"
 
 [file."data_raw/nchs/life_tables/us_2023_Table01.xlsx"]
 sha256 = "9626e4b04280b843f20ead87ae8c4d99a385fe368e836ea1ef54d897c1f7a4cf"
 size_bytes = 20577
-mtime = "2026-05-22T14:12:59.568669+00:00"
+mtime = "2026-05-27T09:51:16.188306+00:00"
 download_spec = "nchs_us_lt_2023_total"
 source_url = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/74-06/Table01.xlsx"
 
 [file."data_raw/nchs/life_tables/us_2023_Table02.xlsx"]
 sha256 = "80dda2d2a8109e7c1221c6dd5f6adcda75b819f383088e6aca05eec5a9e31015"
 size_bytes = 20557
-mtime = "2026-05-22T14:12:59.823869+00:00"
+mtime = "2026-05-27T09:51:16.192334+00:00"
 download_spec = "nchs_us_lt_2023_male"
 source_url = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/74-06/Table02.xlsx"
 
 [file."data_raw/nchs/life_tables/us_2023_Table03.xlsx"]
 sha256 = "15b2dfe31dbefdeba17ca2d26d8684c821d18ca4a74252b57623299ecc15e8d6"
 size_bytes = 20588
-mtime = "2026-05-22T14:13:00.074668+00:00"
+mtime = "2026-05-27T09:51:16.192334+00:00"
 download_spec = "nchs_us_lt_2023_female"
 source_url = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Publications/NVSR/74-06/Table03.xlsx"
 
 [file."data_raw/nchs/usaleep/NY_A.csv"]
 sha256 = "bea4973ce1c9c399111d98b8059329d4c12ce6b77d4481f38f4bb10ddfc846a9"
 size_bytes = 104209
-mtime = "2026-05-22T14:26:21.863728+00:00"
+mtime = "2026-05-27T09:51:16.192334+00:00"
 download_spec = "nchs_usaleep_ny_a"
 source_url = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Datasets/NVSS/USALEEP/CSV/NY_A.CSV"
 
 [file."data_raw/nchs/usaleep/NY_B.csv"]
 sha256 = "a21a488f032c4a25e7f6124361363a13e41dab816fe8c2155f5a8c86c1890c66"
 size_bytes = 2476942
-mtime = "2026-05-22T14:26:22.712928+00:00"
+mtime = "2026-05-27T09:51:16.200391+00:00"
 download_spec = "nchs_usaleep_ny_b"
 source_url = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Datasets/NVSS/USALEEP/CSV/NY_B.CSV"
 
@@ -475,78 +582,88 @@ sha256 = "2e3dd07309731b15321080927eeb26c635f76361df16bc51ae238c7b47dd7771"
 size_bytes = 1344257
 mtime = "2026-04-19T11:23:10.390562+00:00"
 
+[file."data_raw/nysdoh/api/i7yg-w5rg_d20260312.json"]
+sha256 = "2ae585d3f41893f71dc30ea0f02b5388300882785888040bdb89843f90e86f7e"
+size_bytes = 1140933
+mtime = "2026-05-27T18:50:59.635474+00:00"
+
+[file."data_raw/nysdoh/api/xit9-mprv_d20240307.json"]
+sha256 = "9222f103a80d7573a82d6e443483f8f2f0d94fe7354334bd798605d773eb4ce6"
+size_bytes = 1344775
+mtime = "2026-05-27T18:51:00.239336+00:00"
+
 [file."data_raw/nysdol/2020-2030-long-term-regional-occupational-projections.xlsx"]
 sha256 = "84dc12cfd5720cb5308ec7b282e1e818607e623a326a9fd5ed650422c3d6d3e6"
 size_bytes = 855224
-mtime = "2026-04-19T11:23:10.390562+00:00"
+mtime = "2026-05-27T09:51:16.200391+00:00"
 
 [file."data_raw/nysdol/Annual_Population_Estimates_for_New_York_State_and_Counties__Beginning_1970_20250419.csv"]
 sha256 = "69e5a9b85a3cb96d6f90a43adaaa9a00b4073fb4e02d424765d71edfe871c0bd"
 size_bytes = 245395
-mtime = "2026-04-19T11:23:10.390562+00:00"
+mtime = "2026-05-27T09:51:16.204419+00:00"
 
 [file."data_raw/nysdol/Annual_Population_Estimates_for_New_York_State_and_Counties__Beginning_1970_20250420.csv"]
 sha256 = "c4c4b3ec70ddab4a7a235c72447939e4d3e088a11ef5aba1ca1614f122751493"
 size_bytes = 283205
-mtime = "2026-04-19T11:23:10.394913+00:00"
+mtime = "2026-05-27T09:51:16.204419+00:00"
 
 [file."data_raw/nysdol/Annual_Population_Estimates_for_New_York_State_and_Counties__Beginning_1970_d20260401_r20260525.csv"]
 sha256 = "b23e85e2cb42f82a1a32d5fb5e1c207e809dd37fe3698b90c04f94a69496b02b"
 size_bytes = 249668
-mtime = "2026-05-25T20:32:48.260657+00:00"
+mtime = "2026-05-27T09:51:16.204419+00:00"
 
 [file."data_raw/nysdol/County_Employment_Data_2025-04-19.csv"]
 sha256 = "593cf9873e88a3fa71fdf5afd6546ce2f63998cf15a9cc60d01134e0c8d66121"
 size_bytes = 1544857
-mtime = "2026-04-19T11:23:10.394913+00:00"
+mtime = "2026-05-27T09:51:16.208447+00:00"
 
 [file."data_raw/nysdol/County_Employment_Data_20250419.csv"]
 sha256 = "21a9d7cb1c396c4ca4752d91714adb59a3e267b307f080c48ac33ad5634774ad"
 size_bytes = 1183920
-mtime = "2026-04-19T11:23:10.399263+00:00"
+mtime = "2026-05-27T09:51:16.208447+00:00"
 
 [file."data_raw/nysdol/DOL_AnnualPopulationEstimates_DataDictionary.pdf"]
 sha256 = "22edff957437db4324ceb03427e12ac50eb764bd3fdc2cf74ed41dd87647b82e"
 size_bytes = 180867
-mtime = "2026-04-19T11:23:10.399263+00:00"
+mtime = "2026-05-27T09:51:16.212476+00:00"
 
 [file."data_raw/nysdol/DOL_AnnualPopulationEstimates_Overview.pdf"]
 sha256 = "9c03394b9d0bc7ee6fe1c7c3a3164d05cb64361442365cb659152069858fb001"
 size_bytes = 179241
-mtime = "2026-04-19T11:23:10.403614+00:00"
+mtime = "2026-05-27T09:51:16.212476+00:00"
 
 [file."data_raw/nysdol/DOL_longtermindustryprojection_datafilelayout.pdf"]
 sha256 = "aa22b97ac42fd38b27366fc8fe95530baafeafe83f711680acd85b1b2365a1b2"
 size_bytes = 202486
-mtime = "2026-04-19T11:23:10.403614+00:00"
+mtime = "2026-05-27T09:51:16.212476+00:00"
 
 [file."data_raw/nysdol/DOL_longtermindustryprojection_overview.pdf"]
 sha256 = "ac6d7ff41b543f10fe9fdf1817a8e1cc4d6744083de2f906c413a1683c548eb6"
 size_bytes = 184258
-mtime = "2026-04-19T11:23:10.403614+00:00"
+mtime = "2026-05-27T09:51:16.212476+00:00"
 
 [file."data_raw/nysdol/Matrix_Industry_Codes.pdf"]
 sha256 = "62b93749897e3443b1d693260cf5ad8fc743f2b49eb837cca5b89a290a42d2dc"
 size_bytes = 319697
-mtime = "2026-04-19T11:23:10.403614+00:00"
+mtime = "2026-05-27T09:51:16.216504+00:00"
 
 [file."data_raw/nysdol/NYSDOL_LAUS_FileLayout.pdf"]
 sha256 = "fc3cd62cd2770da5e5932d0e973d61ba51e25c8679e750d6254e37a7af47df55"
 size_bytes = 31158
-mtime = "2026-04-19T11:23:10.403614+00:00"
+mtime = "2026-05-27T09:51:16.216504+00:00"
 
 [file."data_raw/nysdol/NYSDOL_LAUS_Overview.pdf"]
 sha256 = "582e0107b5d093fd128c87b162c424ca39265a1f4ba46f204bf796616cec3540"
 size_bytes = 29756
-mtime = "2026-04-19T11:23:10.403614+00:00"
+mtime = "2026-05-27T09:51:16.216504+00:00"
 
 [file."data_raw/nysdol/NYSDOL_LongTerm_Occupational_Projections_DataFileLayout.pdf"]
 sha256 = "8ea318806d567df8f36586e0a9b1b6549f5853ebba2340e0f3c9072658e0ef9c"
 size_bytes = 5311
-mtime = "2026-04-19T11:23:10.403614+00:00"
+mtime = "2026-05-27T09:51:16.216504+00:00"
 
 [file."data_raw/nysdol/NYSDOL_LongTerm_Occupational_Projections_Overview.pdf"]
 sha256 = "723f25ff160790781f97ca196309d7c8d6235772839b888a39cd646d2bace238"
 size_bytes = 56104
-mtime = "2026-04-19T11:23:10.403614+00:00"
+mtime = "2026-05-27T09:51:16.216504+00:00"
 

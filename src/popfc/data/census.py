@@ -38,7 +38,8 @@ from popfc.paths import CENSUS_DIR
 DEFAULT_PEP_2020_PLUS = CENSUS_DIR / "2020-plus" / "co-est2025-alldata.csv"
 DEFAULT_PEP_2010_2020 = CENSUS_DIR / "2010-2020" / "co-est2020-alldata.csv"
 DEFAULT_PEP_2000_2010 = CENSUS_DIR / "2000-2010" / "co-est00int-tot.csv"
-DEFAULT_SYA_2020_PLUS = CENSUS_DIR / "2020-plus" / "cc-est2024-syasex-36.csv"
+DEFAULT_SYA_2020_PLUS = CENSUS_DIR / "2020-plus" / "cc-est2025-syasex-36.csv"
+SYA_V2024_PATH = CENSUS_DIR / "2020-plus" / "cc-est2024-syasex-36.csv"
 
 # Census SUMLEV codes
 SUMLEV_STATE = 40
@@ -403,25 +404,27 @@ def load_all_pep(
 
 # YEAR-code mapping for the cc-estYYYY-syasex-36.csv files.
 #
-# Census documents this mapping in each file's accompanying README. For both
-# the V2023 and V2024 releases the codes are:
+# Census documents this mapping in each file's accompanying README. Each
+# vintage appends one code:
 #
 #   1 = 4/1/2020 Estimates Base           (kind='census',   calendar=2020)
 #   2 = 7/1/2020 Population Estimate      (kind='estimate', calendar=2020)
 #   3 = 7/1/2021 Population Estimate      (kind='estimate', calendar=2021)
 #   4 = 7/1/2022 Population Estimate      (kind='estimate', calendar=2022)
 #   5 = 7/1/2023 Population Estimate      (kind='estimate', calendar=2023)
-#   6 = 7/1/2024 Population Estimate      (kind='estimate', calendar=2024)   [V2024 only]
+#   6 = 7/1/2024 Population Estimate      (kind='estimate', calendar=2024)   [V2024+]
+#   7 = 7/1/2025 Population Estimate      (kind='estimate', calendar=2025)   [V2025+]
 #
 # Code 1 is the demographic-analysis-adjusted 4/1/2020 base used by PEP, which
 # is within a few persons of the raw 4/1/2020 census enumeration; we label it
 # 'census' for continuity with the rest of the pipeline.
 #
-# Verification: cross-checks against PEP V2024 county totals match SYA V2024
-# at the unit for every code and every NY county. **Always re-verify when a
-# newer vintage is dropped in** — Census occasionally shifts the codes (older
-# `cc-est20XX` files include both 4/1/2020 Census and 4/1/2020 Estimates Base,
-# so the mapping has 6 codes instead of 5).
+# Verification: for V2024 and V2025 we summed each code across ages and
+# compared with the same vintage's county totals file (co-estYYYY-alldata).
+# Every code matches to the person for all 62 NY counties (V2025 checked
+# 2026-11-30). The loader refuses a vintage that has no entry in
+# `SYA_YEAR_MAPS`, so a new vintage cannot load until someone repeats that
+# check and registers its map here.
 _SYA_YEAR_MAP_V2023: dict[int, tuple[int, str]] = {
     1: (2020, "census"),
     2: (2020, "estimate"),
@@ -435,6 +438,17 @@ _SYA_YEAR_MAP_V2024: dict[int, tuple[int, str]] = {
     6: (2024, "estimate"),
 }
 
+_SYA_YEAR_MAP_V2025: dict[int, tuple[int, str]] = {
+    **_SYA_YEAR_MAP_V2024,
+    7: (2025, "estimate"),
+}
+
+SYA_YEAR_MAPS: dict[str, dict[int, tuple[int, str]]] = {
+    "v2023": _SYA_YEAR_MAP_V2023,
+    "v2024": _SYA_YEAR_MAP_V2024,
+    "v2025": _SYA_YEAR_MAP_V2025,
+}
+
 
 def load_census_sya(
     path: Path | str | None = None,
@@ -444,7 +458,7 @@ def load_census_sya(
 ) -> pd.DataFrame:
     """Load the Census single-year-of-age × sex county-level file.
 
-    The 2020+ vintage file (`cc-est2023-syasex-36.csv`) carries population by
+    The 2020+ vintage file (`cc-estYYYY-syasex-36.csv`) carries population by
     SUMLEV × STATE × COUNTY × YEAR-code × AGE, with separate columns for
     TOT_POP, TOT_MALE, and TOT_FEMALE. This loader melts MALE/FEMALE into
     long-format rows with a `sex` column and translates the YEAR code into a
@@ -459,10 +473,10 @@ def load_census_sya(
         load all states (the file ships per-state, so this is usually
         redundant).
     year_map
-        Override the YEAR-code mapping. Defaults to `_SYA_YEAR_MAP_V2024`
-        (codes 1-6, covering 4/1/2020 through 7/1/2024). For the older V2023
-        vintage file, pass `_SYA_YEAR_MAP_V2023` explicitly. **Always re-verify
-        the mapping before upgrading the default to a newer vintage.**
+        Override the YEAR-code mapping. By default the loader looks the map
+        up in `SYA_YEAR_MAPS` using the vintage in the filename
+        (`cc-est2025-...` → `v2025`) and raises if that vintage has no
+        verified map.
     vintage
         Vintage tag for the output. Default is derived from the filename.
 
@@ -472,10 +486,18 @@ def load_census_sya(
     (geoid, year, kind, sex, age).
     """
     path = Path(path) if path is not None else DEFAULT_SYA_2020_PLUS
+    file_vintage = _derive_vintage(path, fallback="syasex_unknown")
     if year_map is None:
-        year_map = _SYA_YEAR_MAP_V2024
+        if file_vintage not in SYA_YEAR_MAPS:
+            raise ValueError(
+                f"load_census_sya: no verified YEAR-code map for vintage "
+                f"{file_vintage!r} ({path.name}). Check the codes against the "
+                "matching co-est alldata totals, then add the map to "
+                "SYA_YEAR_MAPS or pass year_map explicitly."
+            )
+        year_map = SYA_YEAR_MAPS[file_vintage]
     if vintage is None:
-        vintage = _derive_vintage(path, fallback="syasex_unknown")
+        vintage = file_vintage
         if not vintage.startswith("sya_"):
             vintage = f"sya_{vintage}"
 

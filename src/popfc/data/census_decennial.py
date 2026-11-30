@@ -202,3 +202,133 @@ def load_decennial_subcounty(
     extra = ["geo_level", "geo_kind"]
     long = enforce_pop_long_schema(out)
     return pd.concat([long, out[extra]], axis=1)
+
+
+# ---------------------------------------------------------------------------
+# Town age x sex (full-count table P12, "Sex by Age")
+# ---------------------------------------------------------------------------
+
+# (year, dataset, variable-name template) for the P12 table. Variables 3-25
+# are the male age bins and 27-49 the female bins, the same layout as ACS
+# table B01001.
+_AGESEX_VINTAGES: tuple[tuple[int, str, str], ...] = (
+    (2010, "dec/sf1", "P012{n:03d}"),
+    (2020, "dec/dhc", "P12_{n:03d}N"),
+)
+_AGESEX_VAR_NUMBERS: tuple[int, ...] = (*range(3, 26), *range(27, 50))
+
+AGESEX_COLUMNS: list[str] = [
+    "state_fips",
+    "county_fips",
+    "geoid",
+    "geography",
+    "year",
+    "sex",
+    "age_band_start",
+    "age_band_end",
+    "population",
+    "source",
+    "vintage",
+    "notes",
+]
+
+
+def _agesex_raw_path(raw_dir: Path, year: int) -> Path:
+    return raw_dir / f"ny_cousub_agesex_{year}.csv"
+
+
+def download_decennial_subcounty_agesex(
+    state_fips: str = "36",
+    out_dir: Path | str = DECENNIAL_DIR,
+    api_key: str | None = None,
+    *,
+    force: bool = False,
+) -> dict[int, Path]:
+    """Fetch decennial 2010/2020 sex-by-age counts for every NY county subdivision.
+
+    Writes one raw CSV per census year under `out_dir`, with the API's own
+    variable names as columns. Existing files are kept unless `force=True`.
+    """
+    import os
+
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    api_key = api_key or os.environ.get("CENSUS_API_KEY")
+
+    written: dict[int, Path] = {}
+    for year, dataset, template in _AGESEX_VINTAGES:
+        path = _agesex_raw_path(out_dir, year)
+        written[year] = path
+        if path.exists() and not force:
+            continue
+        variables = [template.format(n=n) for n in _AGESEX_VAR_NUMBERS]
+        params = {
+            "get": ",".join(["NAME", *variables]),
+            "for": "county subdivision:*",
+            "in": f"state:{state_fips} county:*",
+        }
+        if api_key:
+            params["key"] = api_key
+        url = f"{_API_BASE}/{year}/{dataset}?" + urllib.parse.urlencode(params)
+        with urllib.request.urlopen(url, timeout=120) as resp:  # noqa: S310 (trusted host)
+            rows = json.loads(resp.read().decode("utf-8"))
+        pd.DataFrame(rows[1:], columns=rows[0]).to_csv(path, index=False)
+    return written
+
+
+def load_decennial_subcounty_agesex(
+    raw_dir: Path | str = DECENNIAL_DIR,
+) -> pd.DataFrame:
+    """Load decennial town population by sex and 5-year age band, long format.
+
+    Pure: reads the CSVs written by `download_decennial_subcounty_agesex`.
+    Emits `AGESEX_COLUMNS`, one row per (county subdivision, census year,
+    sex, age band), with bands 0-4 ... 80-84 and 85+ (`age_band_end` 199).
+    """
+    from popfc.models.hamilton_perry import _MALE_VAR_TO_BAND
+
+    raw_dir = Path(raw_dir)
+    frames: list[pd.DataFrame] = []
+    for year, _dataset, template in _AGESEX_VINTAGES:
+        path = _agesex_raw_path(raw_dir, year)
+        if not path.exists():
+            warnings.warn(f"missing raw decennial age x sex file: {path}", stacklevel=2)
+            continue
+        raw = read_csv_strings(path)
+        ids = pd.DataFrame({
+            "state_fips": raw["state"].str.zfill(2),
+            "county_fips": raw["county"].str.zfill(3),
+            "geography": raw["NAME"],
+        })
+        ids["geoid"] = (
+            ids["state_fips"] + ids["county_fips"] + raw["county subdivision"].str.zfill(5)
+        )
+        variables = {template.format(n=n): n for n in _AGESEX_VAR_NUMBERS}
+        long = pd.concat([ids, raw[list(variables)]], axis=1).melt(
+            id_vars=list(ids.columns), var_name="variable", value_name="population"
+        )
+        number = long["variable"].map(variables)
+        long["sex"] = number.map(lambda n: "M" if n <= 25 else "F")
+        band = number.map(lambda n: _MALE_VAR_TO_BAND[n if n <= 25 else n - 24])
+        long["age_band_start"] = band.map(lambda b: b[0])
+        long["age_band_end"] = band.map(lambda b: b[1])
+        long["population"] = coerce_numeric(
+            long["population"], f"census_decennial/cousub_agesex/{year}"
+        )
+        keys = ["state_fips", "county_fips", "geoid", "geography", "sex",
+                "age_band_start", "age_band_end"]
+        banded = long.groupby(keys, as_index=False)["population"].sum()
+        banded["year"] = year
+        banded["source"] = "census_decennial"
+        banded["vintage"] = f"dec{year}"
+        banded["notes"] = f"table P12 (sex by age), April 1 {year}, summed to 5-year bands"
+        frames.append(banded)
+    if not frames:
+        raise FileNotFoundError(
+            f"no decennial age x sex CSVs found in {raw_dir}; "
+            "run download_decennial_subcounty_agesex() first"
+        )
+    out = pd.concat(frames, ignore_index=True)
+    return out[AGESEX_COLUMNS].sort_values(
+        ["geoid", "year", "sex", "age_band_start"]
+    ).reset_index(drop=True)

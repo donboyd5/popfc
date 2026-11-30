@@ -7,9 +7,9 @@
 # size in bytes, on-disk mtime, and the source URL / download-spec name
 # when those are known.
 
-generated_at = "2026-11-30T19:04:56.684811+00:00"
-n_files = 125
-total_bytes = 472797933
+generated_at = "2026-11-30T23:54:49.109063+00:00"
+n_files = 127
+total_bytes = 473225525
 
 
 [file."data_raw/acs/2009/B01001_state36_in_county_115_county_subdivision.json"]
@@ -389,6 +389,16 @@ mtime = "2026-06-06T12:20:12.597632+00:00"
 sha256 = "d60d070f4a9eb206f9ce967dc6b384c7863f35aa90d4e58120391ddb190f68ac"
 size_bytes = 62293
 mtime = "2026-06-06T12:20:13.809657+00:00"
+
+[file."data_raw/census/decennial/ny_cousub_agesex_2010.csv"]
+sha256 = "59a41a8169c5cfe4d6445de532e844bff73ef1021da72c5e3985d31e042e7b7a"
+size_bytes = 213648
+mtime = "2026-11-30T23:42:11.168866+00:00"
+
+[file."data_raw/census/decennial/ny_cousub_agesex_2020.csv"]
+sha256 = "3f2a10f705597e0dd71f144680f3d08913fec93f24440862a23b390dac567471"
+size_bytes = 213944
+mtime = "2026-11-30T23:42:11.947115+00:00"
 
 [file."data_raw/census/decennial/ny_place_2000.csv"]
 sha256 = "e6a92b6fe80e4c22ed09bdfe8b20f8b71234f16d239dc852aae02ffa15876ae6"

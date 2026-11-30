@@ -11,7 +11,70 @@ the substantive changes. Entries are newest first.
 
 ---
 
-## 2026-11-30 — `feat/launch-2025` (pushed, not yet merged to main)
+## 2026-11-30 — `feat/component-fill` (pushed, not yet merged to main)
+
+County **components of change** (births, deaths, migration) now run
+through the launch year for every county, each value labeled, and the
+pipeline fills a missing year instead of stopping. This completes the
+county half of the standing goal ("fill in components with estimates if
+needed"); the user confirmed on 2026-11-30 that the goal meant county
+components, not town components.
+
+**New in `popfc.launch`:**
+
+- `build_component_history()` — published Census PEP values pass
+  through as `observed`. For any later year up to the launch year:
+  population change is the difference of two published totals
+  (`controlled`); births and deaths carry the last value forward; net
+  migration is population change minus natural change, so the
+  components add up to the published totals; international migration
+  carries forward and domestic is the remainder (all `estimated`). Each
+  filled row has a plain-language `notes` account.
+- `check_component_identities()` — births − deaths = natural change;
+  domestic + international = net; natural + net + residual = change.
+- `expected_event_indices()` — supports the tested alternative
+  `adjust_for_age_structure=True` (off by default; see below).
+
+**Pipeline:** Notebook 08 builds the history, writes
+`launch_components.parquet`, plots Washington's components (hollow
+markers = filled by us), and feeds the history to the migration
+reference windows. It no longer stops when a Census PEP component is
+missing. `data_final/launch_components.csv` covers the cohort counties.
+
+**Under Vintage 2025 nothing is filled:** all 62 counties are
+`observed` at 2025, and every forecast file is byte-identical to the
+`feat/launch-2025` run.
+
+**Audit (Notebook 13 §6):** we hid published values and estimated them,
+once in real time (Vintage 2024 inputs → 2025) and once per year for
+2022-2025 with Vintage 2025 throughout. Error = sum of |estimate −
+published| over 62 counties, as a percent of the sum of |published|.
+
+| Measure, method | Mean of 2022-2025 hold-outs | Real-time 2025 |
+|---|---|---|
+| Births, carried forward (used) | 2.2% | 3.1% |
+| Births, age-adjusted (rejected) | 3.3% | 3.4% |
+| Deaths, carried forward (used) | 3.4% | 2.7% |
+| Deaths, age-adjusted (rejected) | 5.1% | 4.1% |
+| Net migration, footed to the total (used) | 6.5% | 10.0% |
+| Net migration, last year's value, no footing | 180% | 174% |
+| International migration, carried forward | 88% | 117% |
+
+Footing net migration to the published total is what matters. The
+age-structure adjustment loses because birth and death rates fell over
+2022-2025, outweighing ageing. The domestic / international split is
+weak and labeled so. Washington, real-time 2025 estimate vs published:
+births 530 vs 540, deaths 734 vs 773, net migration −265 vs −234.
+
+**Tests:** 232 pass (10 new).
+
+**Not done:** the fill-in does not feed Notebook 05 (ASFR) or Notebook
+07 (domestic share window); those use the latest published year. Towns
+unchanged.
+
+---
+
+## 2026-11-30 — `feat/launch-2025` (merged to main `6bf9657`)
 
 The forecast now launches from the **latest year with a published
 county total (2025)**, footed to that total, with per-value provenance.
@@ -80,6 +143,7 @@ population in the wrong age × sex cell (2.2% in Washington), against
   when ACS 2021-2025 arrives.
 - No fill-in estimate exists for a missing county component of change;
   the pipeline stops instead. Nothing needs one under Vintage 2025.
+  (Built the same day on `feat/component-fill`; see the entry above.)
 - NCHS US life tables 2024 and IRS migration 2023-24 are available but
   not pulled. Neither feeds the baseline forecast.
 - `feat/yearly-component-tables` (parked WIP) hard-codes

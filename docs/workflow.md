@@ -169,7 +169,8 @@ projecting last year's pop forward by survival. Averaged across the
 **Reads:** survival, asfr, net_mig, `county_agesex.parquet`,
 `population_reconciled.parquet`, `county_components.parquet`
 **Writes:** `county_forecasts.parquet`, `launch_population.parquet`,
-`launch_summary.parquet`, `launch_component_coverage.parquet`
+`launch_summary.parquet`, `launch_components.parquet`,
+`launch_component_coverage.parquet`
 **Method:** sets the launch year to the latest year with a published
 county total, builds the launch population with `popfc.launch` (footed
 to that total, every value labeled observed / controlled / estimated),

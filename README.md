@@ -47,7 +47,7 @@ popfc/
 Assumes Python 3.12 is available as `python3.12`.
 
 ```bash
-cd /home/donboyd5/Documents/python_projects/popfc
+cd /home/donboyd5/Documents/code_projects/popfc
 
 # 1. Create the virtual environment
 python3.12 -m venv .venv
@@ -86,7 +86,7 @@ upstream files into `data_raw/<source>/` — see
 ## Daily workflow
 
 ```bash
-cd /home/donboyd5/Documents/python_projects/popfc
+cd /home/donboyd5/Documents/code_projects/popfc
 source .venv/bin/activate
 jupyter lab
 ```

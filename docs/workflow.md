@@ -60,7 +60,7 @@ Each notebook lives at `notebooks/<NN>_<name>.ipynb` and has a companion `notebo
 Assuming the project is set up (see "First-time setup" below):
 
 ```bash
-cd ~/Documents/python_projects/popfc
+cd ~/Documents/code_projects/popfc
 source .venv/bin/activate
 export CENSUS_API_KEY=<your-key>   # only needed if you'll re-pull ACS
 
@@ -338,7 +338,7 @@ Possible refinements not in v1:
 ## First-time setup (already done, but for reference)
 
 ```bash
-cd ~/Documents/python_projects/popfc
+cd ~/Documents/code_projects/popfc
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip

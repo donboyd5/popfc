@@ -50,9 +50,49 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
 
 ---
 
-## Current Status (as of 2026-05-29)
+## Current Status (as of 2026-11-30)
 
-**Where things stand:** Phases 1–5 plus the full post-review program are
+**Update 2026-11-30 (resuming after a six-month pause):**
+
+- **The repo moved** from `~/Documents/python_projects/popfc` to
+  `~/Documents/code_projects/popfc`. On 2026-11-30 we rebuilt `.venv`
+  (same package versions), re-registered the `popfc` Jupyter kernel and
+  the nbstripout git filter, and repaired the docs worktree.
+  `make test` (207 pass) and `make run-all` (47s) both work, and the
+  rerun reproduced every `data_interim/` and `data_final/` file exactly.
+- **June 2026 work this file had not recorded:** a decennial sub-county
+  history loader (`popfc.data.census_decennial`, towns + villages
+  2000-2020) and rural-turnaround research
+  (`docs/rural_turnaround_research.md`), both merged to `main`; and an
+  unmerged WIP branch `feat/yearly-component-tables`
+  (`popfc.reporting.yearly_tables` + two build scripts). That branch
+  also carries an editor-reflowed `docs/workflow.md` that we should
+  discard in favor of the `docs/main` copy.
+- **Newer upstream data, checked 2026-11-30:** Census PEP Vintage 2025
+  county single-year-of-age × sex (posted 2026-06-25); NCHS US life
+  tables 2024 (NVSR 75-05); IRS county migration 2023-24 (posted
+  2026-11-19). ACS 5-year 2021-2025 is not on the Census API yet. PEP
+  county totals, sub-county totals, NYSDOH births/deaths, and NYSDOL
+  have no newer release than the copies on disk.
+- **New standing goal (user, 2026-11-30): every forecast launches from
+  the latest data.** Where the newest release of one input runs ahead
+  of another, the pipeline fills the gap with a labeled estimate rather
+  than falling back to an older year: foot the launch-year age × sex
+  population to the latest county total, and estimate any component of
+  change the Census Bureau or NYSDOH has not yet published. Every value
+  carries detailed provenance (observed vs. controlled vs. estimated,
+  the method, and the source vintages). Today the forecast launches
+  from the Vintage 2024 age × sex frame for 2024 (Washington 59,839),
+  while the latest total is the Vintage 2025 estimate for 2025
+  (59,353; the Vintage 2025 figure for 2024 is 59,822). Issue #6
+  (control the age × sex frame to reconciled totals) is the first
+  building block.
+- **Next steps, in order:** (1) settle `feat/yearly-component-tables`;
+  (2) county-side data refresh to a 2025 launch year with the footing +
+  provenance layer; (3) town rerun when ACS 2021-2025 lands; (4) a
+  backtest, so later method changes have a yardstick.
+
+**Where things stood on 2026-05-29:** Phases 1–5 plus the full post-review program are
 complete and merged to `main`. Since the V2025 data refresh the project
 has worked through: a methodology book + diagnostic-plot pass, an outlier
 audit, a historical-reference scenario redesign, domestic/international
@@ -384,7 +424,7 @@ Example questions the user is interested in eventually:
 ## One-time setup (already executed)
 
 ```bash
-cd /home/donboyd5/Documents/python_projects/popfc
+cd /home/donboyd5/Documents/code_projects/popfc
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
@@ -399,7 +439,7 @@ pytest -q
 ## Daily workflow
 
 ```bash
-cd /home/donboyd5/Documents/python_projects/popfc
+cd /home/donboyd5/Documents/code_projects/popfc
 source .venv/bin/activate
 jupyter lab
 # or: code . / positron .
@@ -413,7 +453,7 @@ Copy-paste into a new session to continue:
 
 > I'm continuing the popfc project — Python population forecast for Washington
 > County, NY and its 17 towns. Project root is
-> `/home/donboyd5/Documents/python_projects/popfc/`. Python 3.12 venv at `.venv/`,
+> `/home/donboyd5/Documents/code_projects/popfc/`. Python 3.12 venv at `.venv/`,
 > installable package at `src/popfc/`. Repo at https://github.com/donboyd5/popfc.
 >
 > **Status: Phases 1-5 plus the full post-review program are COMPLETE and merged
@@ -451,14 +491,17 @@ Copy-paste into a new session to continue:
 > - `CENSUS_API_KEY` is set in `~/.profile` and in `.claude/settings.local.json` (env); ACS responses are cached under `data_raw/acs/<year>/`.
 > - The legacy R/Quarto project was deleted in Phase 5; `docs/r_reference/` retains its prose for reference only.
 >
-> **What I want to do this session:** [fill in]. Current live thread (2026-05-29):
-> designing a **new approach to the town forecasts** — v3 is as good as the
-> ACS/PEP small-area data supports, and I'm proposing a different approach. For
+> **What I want to do this session:** [fill in]. Current live thread (2026-11-30):
+> a **data refresh to a 2025 launch year** that always uses the latest data —
+> foot the launch-year age × sex population to the latest county total, fill
+> any not-yet-published component with a labeled estimate, and carry detailed
+> provenance on every value (see "Update 2026-11-30" under Current Status).
+> Still open from 2026-05-29: a **new approach to the town forecasts**. For
 > new analyses, add a new notebook (`notebooks/NN_<name>.ipynb` + companion
 > `_build_NN_*.py`) rather than modifying existing ones; cut a `feat/<descriptive>`
 > branch from main before writing code.
 >
-> Also check `~/.claude/projects/-home-donboyd5-Documents-python-projects-popfc/memory/MEMORY.md` for cross-session guidance.
+> Also check `~/.claude/projects/-home-donboyd5-Documents-code-projects-popfc/memory/MEMORY.md` for cross-session guidance.
 
 ---
 

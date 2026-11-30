@@ -22,7 +22,7 @@ def code(source: str) -> nbf.NotebookNode:
 
 CELLS = [
     md("""
-# 13 — Launch fill-in audit: how good is an `estimated` launch population?
+# 13 — Launch fill-in audit: how good are `estimated` launch values?
 
 **Why this notebook exists.** The forecast launches from the latest year
 with a published county total (`popfc.launch`). Each spring the Census
@@ -66,8 +66,14 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from popfc.data.census import SYA_V2024_PATH, load_census_sya
-from popfc.launch import build_launch_population, check_launch_foots, make_engine_ager
+from popfc.data.census import CENSUS_DIR, SYA_V2024_PATH, load_census_sya, load_pep_2020_plus
+from popfc.launch import (
+    build_component_history,
+    build_launch_population,
+    check_component_identities,
+    check_launch_foots,
+    make_engine_ager,
+)
 from popfc.models.migration import build_net_migration_rates
 from popfc.models.mortality import survival_rates_from_life_table
 from popfc.paths import DATA_INTERIM, FULL_FIPS
@@ -278,6 +284,135 @@ fig.tight_layout()
 plt.show()
 """),
     md("""
+## 6. Components of change: how good is an `estimated` birth, death, or migration figure?
+
+`build_component_history` fills births, deaths, and migration for a year
+the Census Bureau has not published. Under Vintage 2025 it has nothing
+to fill, so we test it the same way as the population: hide published
+values, estimate them, and compare.
+
+**Two tests.**
+
+- *Real-time*: Vintage 2024 components (through 2024) and Vintage 2024
+  detail, plus the Vintage 2025 totals. Estimate 2025. This is the
+  honest test, but it mixes method error with the Census Bureau's
+  revision of 2024.
+- *Hold-out*: Vintage 2025 throughout. For each of 2022-2025, hide that
+  year's components, estimate them from earlier years, and compare.
+  Four years of evidence, no revision noise.
+
+**Two ways to estimate births and deaths.** `carried forward` (what the
+builder does): last year's value unchanged. `age-adjusted` (the
+alternative): last year's value times the change in the births or
+deaths that fixed rates imply for the county's population.
+
+**Net migration** is always the change in the published total minus
+estimated natural change. The benchmark for it is `no footing`: carry
+last year's published net migration forward, ignoring the new total.
+
+**The error measure** is the sum over 62 counties of |estimate −
+published|, as a percent of the sum of |published|.
+"""),
+    code("""
+SURVIVAL_GEOID = lambda g: "36115" if g == WASHINGTON else "36000"
+COUNTIES = sorted(new["geoid"].unique())
+comp_all = pd.read_parquet(DATA_INTERIM / "county_components.parquet")
+comp_v2025 = comp_all[(comp_all["source"] == "census_pep") & (comp_all["vintage"] == "v2025")]
+comp_v2024 = load_pep_2020_plus(CENSUS_DIR / "2020-plus" / "co-est2024-alldata.csv")["components"]
+print("V2024 components:", sorted(comp_v2024["vintage"].unique()),
+      f"years {comp_v2024['year'].min()}-{comp_v2024['year'].max()}")
+
+SCORED = ["births", "deaths", "net_mig", "international_mig", "domestic_mig"]
+truth = comp_v2025[comp_v2025["geoid"].isin(COUNTIES)].pivot_table(
+    index=["geoid", "year"], columns="measure", values="value").astype(float)
+
+def fill(components, detail_frame, year, adjust):
+    h = build_component_history(
+        components[components["year"] < year], totals,
+        launch_year=year, geoids=COUNTIES, adjust_for_age_structure=adjust,
+        detail=detail_frame, survival=survival, survival_geoid_for=SURVIVAL_GEOID,
+        top_code_age=TOP_CODE_AGE,
+    )
+    check_component_identities(h[h["year"] == year])
+    y = h[h["year"] == year]
+    assert (y["value_status"] != "observed").all()
+    return y
+
+tests = [("real-time V2024 -> 2025", comp_v2024, old, 2025)] + [
+    (f"hold-out {y}", comp_v2025, new, y) for y in (2022, 2023, 2024, 2025)
+]
+filled = {}
+rows = []
+for label, components, detail_frame, year in tests:
+    pub = truth.xs(year, level="year")
+    for adjust, name in ((False, "carried forward"), (True, "age-adjusted")):
+        y = fill(components, detail_frame, year, adjust)
+        est_wide = y.pivot_table(index="geoid", columns="measure", values="value").astype(float)
+        filled[(label, name)] = (y, est_wide, pub)
+        for m in SCORED:
+            rows.append({"test": label, "measure": m, "method": name,
+                         "error_pct": 100 * (est_wide[m] - pub[m]).abs().sum() / pub[m].abs().sum()})
+    last = components[components["year"] == year - 1].pivot_table(
+        index="geoid", columns="measure", values="value").astype(float).reindex(pub.index)
+    rows.append({"test": label, "measure": "net_mig", "method": "no footing",
+                 "error_pct": 100 * (last["net_mig"] - pub["net_mig"]).abs().sum()
+                              / pub["net_mig"].abs().sum()})
+comp_scores = pd.DataFrame(rows)
+table = comp_scores.pivot_table(index=["measure", "method"], columns="test", values="error_pct")
+table["mean of hold-outs"] = table[[c for c in table.columns if c.startswith("hold-out")]].mean(axis=1)
+print("Error as % of the published statewide sum of absolute values:")
+print(table.round(1).to_string())
+"""),
+    code("""
+# Washington: what the builder would have said for 2025, against what was published.
+y_rt, est_rt, pub_rt = filled[("real-time V2024 -> 2025", "carried forward")]
+y_ho, est_ho, pub_ho = filled[("hold-out 2025", "carried forward")]
+wash_cmp = pd.DataFrame({
+    "published (V2025)": pub_rt.loc[WASHINGTON, SCORED],
+    "real-time estimate": est_rt.loc[WASHINGTON, SCORED],
+    "hold-out estimate": est_ho.loc[WASHINGTON, SCORED],
+}).round(0).astype(int)
+wash_cmp.insert(0, "county", "Washington")
+print("Washington County (36115), year ending 7/1/2025:")
+print(wash_cmp.to_string())
+print()
+print("The builder's own account (real-time test):")
+for _, r in y_rt[y_rt["geoid"] == WASHINGTON].iterrows():
+    print(f"  {r['measure']} [{r['value_status']}, {r['method']}]: {r['notes']}")
+"""),
+    code("""
+# Diagnostic: estimate vs published, one dot per county, real-time test.
+fig, axes = plt.subplots(1, 4, figsize=(18, 4.4))
+for ax, m in zip(axes[:3], ["births", "deaths", "net_mig"]):
+    x, yv = pub_rt[m], est_rt[m].reindex(pub_rt.index)
+    ax.scatter(x, yv, s=14, color="C0", alpha=0.7)
+    ax.scatter(x[WASHINGTON], yv[WASHINGTON], s=70, color="C3", zorder=3, label="Washington")
+    if m == "net_mig":
+        ax.set_xscale("symlog", linthresh=100); ax.set_yscale("symlog", linthresh=100)
+        lim = [min(x.min(), yv.min()) * 1.3, max(x.max(), yv.max()) * 1.3]
+    else:
+        ax.set_xscale("log"); ax.set_yscale("log")
+        lim = [min(x.min(), yv.min()) * 0.8, max(x.max(), yv.max()) * 1.25]
+    ax.plot(lim, lim, color="black", linewidth=0.6)
+    worst = ((yv - x).abs() / x.abs().clip(lower=50)).nlargest(3).index
+    for g in worst:
+        ax.annotate(new.loc[new["geoid"] == g, "geography"].iloc[0].replace(" County", ""),
+                    (x[g], yv[g]), fontsize=7, xytext=(4, 4), textcoords="offset points")
+    ax.set_title(f"{m}, 2025: estimate vs published")
+    ax.set_xlabel("published (Vintage 2025)"); ax.set_ylabel("filled in from Vintage 2024")
+    ax.grid(True, alpha=0.3); ax.legend(fontsize=8)
+
+ho = comp_scores[comp_scores["test"].str.startswith("hold-out")]
+bars = ho.groupby(["measure", "method"])["error_pct"].mean().unstack("method").reindex(
+    ["births", "deaths", "net_mig"])
+bars[["carried forward", "age-adjusted"]].plot.bar(ax=axes[3], color=["C0", "C7"])
+axes[3].set_title("Mean hold-out error, 2022-2025")
+axes[3].set_ylabel("error, % of published"); axes[3].set_xlabel("")
+axes[3].tick_params(axis="x", rotation=0); axes[3].grid(True, alpha=0.3)
+fig.tight_layout()
+plt.show()
+"""),
+    md("""
 ## What we learned
 
 - **Ageing forward beats not ageing.** Scaling last year's structure to
@@ -295,6 +430,19 @@ plt.show()
   largest miss, and it matches the Census Bureau's upward revision of
   that group. Small counties and college counties (Otsego, Hamilton,
   Cortland, Tompkins) have the largest errors.
+- **Components: footing to the total is what matters.** Net migration
+  estimated as the change in the published total minus estimated
+  natural change lands within a few percent of the published figure.
+  Carrying last year's net migration forward misses by more than the
+  figure itself, because county net migration swings from year to year.
+- **Components: births and deaths are easy, and the simple method
+  wins.** Carrying last year's value forward lands within a few percent.
+  Adjusting for age structure does worse in most test years: an ageing
+  population implies more deaths, but death rates fell after 2021, and
+  birth rates fell too. The builder therefore carries forward.
+- **Components: the domestic / international split is weak.** No method
+  here predicts county international migration; errors are as large as
+  the values. The builder says so in each filled row's `notes`.
 - **So what.** An `estimated` launch population is usable for the three
   months each spring before the detail arrives, and the forecast should
   be rerun when the detail lands. The same holds for the `observed`
@@ -312,6 +460,11 @@ foot = df.groupby("geoid")[["estimated", "published"]].sum()
 assert np.allclose(foot["estimated"], foot["published"]), "estimated launch misses the published total"
 assert scores.loc["estimated", "all 62 counties"] < scores.loc["stale_scaled", "all 62 counties"]
 assert n_better > len(per_county) / 2
+net = table.loc["net_mig"]
+assert (net.loc["carried forward"] < net.loc["no footing"]).all(), "footing to the total should beat carrying net migration forward"
+assert net.loc["carried forward", "mean of hold-outs"] < 15
+assert table.loc[("births", "carried forward"), "mean of hold-outs"] < 5
+assert table.loc[("deaths", "carried forward"), "mean of hold-outs"] < 5
 print("OK — all assertions pass.")
 """),
 ]

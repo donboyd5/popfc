@@ -92,6 +92,9 @@ implementation.
   population for all 62 NY counties with per-row provenance.
 - `data_interim/launch_summary.parquet` — one row per county: launch
   total, status, method, control total, and source vintages.
+- `data_interim/launch_components.parquet` — births, deaths, and
+  migration per county and year through the launch year, each value
+  labeled observed / controlled / estimated.
 - `data_interim/launch_component_coverage.parquet` — latest published
   year of each component of change, per county and source.
 """),
@@ -107,6 +110,8 @@ from popfc.data.cornell import load_cornell_pad
 from popfc.launch import (
     build_launch_population,
     check_launch_foots,
+    build_component_history,
+    check_component_identities,
     component_coverage,
     latest_published_total_year,
     launch_summary,
@@ -258,32 +263,86 @@ fig.tight_layout()
 plt.show()
 """),
     md("""
-### Component coverage at the launch year
+### Components of change through the launch year
 
 The engine does not consume published births, deaths, or migration for
 the launch year directly — it uses rates fitted to history. But the
-published components for the year ending at the launch date are what
-the fertility scaling (Notebook 05) and the migration reference windows
-(§2) rest on. This table shows the latest published year for each
-component and source. A Census PEP component that does not reach the
-launch year would have to be estimated, so the cell below stops the
-notebook if that happens.
+migration reference windows (§2) and the narrative both rest on the
+components for the year ending at the launch date.
+
+`build_component_history` returns births, deaths, and migration for
+every county and year through the launch year, each value labeled:
+
+- `observed` — the Census Bureau published it; we use it unchanged.
+- `controlled` — population change computed from two published totals.
+- `estimated` — the Census Bureau has not published it. We carry last
+  year's births and deaths forward and set net migration to population
+  change minus natural change, so the components still add up to the
+  published totals. International migration is last year's value;
+  domestic is the rest.
+
+Notebook 13 tests the `estimated` case against published values. The
+coverage table below also shows where the other sources (NYSDOH) stop.
 """),
     code("""
+component_history = build_component_history(components, pop_reconciled, launch_year=BASE_YEAR)
+check_component_identities(component_history)
+at_launch = component_history[component_history["year"] == BASE_YEAR]
+assert at_launch.groupby("geoid")["measure"].nunique().eq(at_launch["measure"].nunique()).all()
+assert set(launch["geoid"]) <= set(at_launch["geoid"]), "a county lacks launch-year components"
+at_launch = at_launch[at_launch["geoid"].isin(launch["geoid"])]
+
+print(f"Components of change at launch year {BASE_YEAR}, all 62 counties — status by measure:")
+print(at_launch.groupby(["measure", "value_status", "method"])["geoid"].nunique()
+      .rename("n_counties").to_string())
+print()
+wash_hist = (component_history[(component_history["geoid"] == WASHINGTON)
+                               & (component_history["year"] >= BASE_YEAR - 4)]
+             .assign(county="Washington"))
+print("Washington — components of change, last five years:")
+print(wash_hist.pivot_table(index=["geoid", "county", "year"], columns="measure", values="value")
+      .round(0).astype(int).to_string())
+print()
+print(f"Washington — status at {BASE_YEAR}:")
+print(wash_hist[wash_hist["year"] == BASE_YEAR][["measure", "value", "value_status", "method",
+                                                 "source", "vintage"]].to_string(index=False))
+filled_notes = wash_hist[(wash_hist["year"] == BASE_YEAR)
+                         & (wash_hist["value_status"] != "observed")]
+for _, r in filled_notes.iterrows():
+    print(f"  {r['measure']}: {r['notes']}")
+
 coverage = component_coverage(components, BASE_YEAR)
 cov_cohort = coverage[coverage["geoid"] == WASHINGTON].copy()
 cov_cohort.insert(1, "county", "Washington")
-print(f"Washington — component coverage at launch year {BASE_YEAR}:")
-print(cov_cohort.drop(columns=["geography"]).to_string(index=False))
 print()
-pep_cov = coverage[coverage["source"] == "census_pep"]
-print("Census PEP components, all 62 counties — covers launch year?")
-print(pep_cov.groupby("measure")["covers_launch_year"].agg(["sum", "size"])
-      .rename(columns={"sum": "n_covered", "size": "n_counties"}).to_string())
-assert pep_cov["covers_launch_year"].all(), (
-    "A Census PEP component stops before the launch year. No fill-in estimate "
-    "exists for that case yet; build one before running the forecast."
-)
+print(f"Washington — latest published year by source (launch year {BASE_YEAR}):")
+print(cov_cohort.drop(columns=["geography"]).to_string(index=False))
+"""),
+    code("""
+# Diagnostic: Washington's components over time; hollow markers = filled by us.
+fig, axes = plt.subplots(1, 2, figsize=(14, 4))
+wh = component_history[(component_history["geoid"] == WASHINGTON)
+                       & (component_history["year"] >= 2011)
+                       & (component_history["year"] != 2020)]
+for ax, measures in zip(axes, [("births", "deaths"),
+                               ("net_mig", "domestic_mig", "international_mig")]):
+    for i, m in enumerate(measures):
+        sub = wh[wh["measure"] == m].sort_values("year")
+        ax.plot(sub["year"], sub["value"].astype(float), color=f"C{i}", linewidth=1.2, label=m)
+        obs = sub[sub["value_status"] == "observed"]
+        fill = sub[sub["value_status"] != "observed"]
+        ax.scatter(obs["year"], obs["value"].astype(float), color=f"C{i}", s=18)
+        ax.scatter(fill["year"], fill["value"].astype(float), facecolors="white",
+                   edgecolors=f"C{i}", s=60, linewidths=1.8, zorder=3)
+    ax.axhline(0, color="black", linewidth=0.6)
+    ax.set_xlabel("year ending July 1 (2020 omitted: April-June only)")
+    ax.set_ylabel("persons"); ax.legend(); ax.grid(True, alpha=0.3)
+n_filled = int((at_launch["value_status"] != "observed").sum())
+axes[0].set_title("Washington — births and deaths")
+axes[1].set_title("Washington — migration"
+                  + ("  (hollow = estimated by us)" if n_filled else "  (all published)"))
+fig.tight_layout()
+plt.show()
 """),
     # ---------------------------------------------------------------
     md("""
@@ -296,7 +355,7 @@ low, and baseline scenarios.
 """),
     code("""
 ref_periods = historical_reference_periods(
-    components, pop_reconciled,
+    component_history, pop_reconciled,
     window_years=5, start_year=2010,
     geoids=list(COHORT.keys()),
 )
@@ -950,6 +1009,7 @@ forecasts.to_parquet(out_path, index=False)
 print(f"wrote {out_path}  ({len(forecasts):,} rows)")
 
 for name, frame in (("launch_population", launch), ("launch_summary", summary),
+                    ("launch_components", component_history),
                     ("launch_component_coverage", coverage)):
     path = DATA_INTERIM / f"{name}.parquet"
     frame.to_parquet(path, index=False)

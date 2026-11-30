@@ -7,13 +7,20 @@ import pandas as pd
 import pytest
 
 from popfc.launch import (
+    COMPONENT_HISTORY_MEASURES,
+    LAUNCH_COMPONENT_COLUMNS,
     LAUNCH_POPULATION_COLUMNS,
+    METHOD_AGE_ADJUSTED,
+    METHOD_CARRIED,
     STATUS_CONTROLLED,
     STATUS_ESTIMATED,
     STATUS_OBSERVED,
+    build_component_history,
     build_launch_population,
+    check_component_identities,
     check_launch_foots,
     component_coverage,
+    expected_event_indices,
     latest_published_total_year,
     launch_summary,
     make_engine_ager,
@@ -230,3 +237,156 @@ def test_component_coverage_flags_missing_launch_year():
     assert not doh["covers_launch_year"]
     assert doh["latest_year"] == 2021
     assert pd.isna(doh["launch_value"])
+
+
+def _survival():
+    return pd.concat([
+        pd.concat([
+            pd.DataFrame({"geoid": "36000", "sex": sex, "band_type": "closed",
+                          "age": np.arange(0, TOP - 1), "Sx": 0.99}),
+            pd.DataFrame({"geoid": "36000", "sex": sex, "band_type": "boundary",
+                          "age": [TOP], "Sx": 0.90}),
+            pd.DataFrame({"geoid": "36000", "sex": sex, "band_type": "birth",
+                          "age": [-1], "Sx": 0.995}),
+        ])
+        for sex in ("M", "F")
+    ], ignore_index=True)
+
+
+ASFR_SHAPE = pd.DataFrame({"age": [2, 3], "asfr_per_1000": [100.0, 50.0]})
+
+PUBLISHED = {
+    "births": 500.0, "deaths": 700.0, "natural_change": -200.0,
+    "domestic_mig": -120.0, "international_mig": 20.0, "net_mig": -100.0,
+    "residual": 0.0, "pop_change": -300.0,
+}
+
+
+def _components(years, vintage: str = "v2024", scale: float = 1.0):
+    return pd.DataFrame([
+        {"state_fips": "36", "county_fips": "115", "geoid": GEOID,
+         "geography": "Washington County", "year": year, "measure": measure,
+         "value": value * scale, "source": "census_pep", "vintage": vintage, "notes": ""}
+        for year in years for measure, value in PUBLISHED.items()
+    ])
+
+
+def _vintage_totals(rows: dict[int, float], vintage: str = "v2025"):
+    return _totals(rows).assign(vintage=vintage)
+
+
+def _history(components, totals, detail=None, **kwargs):
+    if detail is None:
+        return build_component_history(components, totals, **kwargs)
+    return build_component_history(
+        components, totals, adjust_for_age_structure=True,
+        detail=detail, survival=_survival(), asfr_shape=ASFR_SHAPE, top_code_age=TOP, **kwargs,
+    )
+
+
+def _year(history, year):
+    return history[history["year"] == year].set_index("measure")
+
+
+def test_expected_event_indices_apply_fixed_rates():
+    idx = expected_event_indices(
+        _detail(2024), _survival(), asfr_shape=ASFR_SHAPE, top_code_age=TOP
+    ).iloc[0]
+    # Women aged 2 and 3: 100 × 0.100 + 100 × 0.050.
+    assert idx["births_index"] == pytest.approx(15.0)
+    # Per sex: four closed ages × 100 × 0.01, plus the open pair 200 × 0.10.
+    assert idx["deaths_index"] == pytest.approx(2 * (4.0 + 20.0))
+
+
+def test_expected_event_indices_reject_duplicate_detail():
+    twice = pd.concat([_detail(2024), _detail(2024, vintage="sya_v2024")])
+    with pytest.raises(ValueError, match="more than one row"):
+        expected_event_indices(twice, _survival(), asfr_shape=ASFR_SHAPE, top_code_age=TOP)
+
+
+def test_component_history_passes_published_values_through():
+    components = pd.concat([
+        _components([2024, 2025], vintage="v2025"),
+        _components([2024], vintage="v2024", scale=2.0),
+    ])
+    h = _history(components, _vintage_totals({2024: 60_000, 2025: 59_700}))
+    assert list(h.columns) == LAUNCH_COMPONENT_COLUMNS
+    assert len(h) == 2 * len(COMPONENT_HISTORY_MEASURES)
+    assert (h["value_status"] == STATUS_OBSERVED).all()
+    assert set(h["vintage"]) == {"v2025"}
+    assert _year(h, 2024).loc["births", "value"] == 500.0
+    check_component_identities(h)
+
+
+def test_component_history_fills_a_missing_launch_year():
+    totals = _vintage_totals({2023: 60_300, 2024: 60_000, 2025: 59_650})
+    h = _history(_components([2023, 2024]), totals)
+    check_component_identities(h)
+
+    y = _year(h, 2025)
+    assert set(y.index) == set(COMPONENT_HISTORY_MEASURES)
+    assert y.loc["births", "value"] == pytest.approx(500.0)
+    assert y.loc["deaths", "value"] == pytest.approx(700.0)
+    assert y.loc["births", "method"] == METHOD_CARRIED
+    assert "carried it forward unchanged" in y.loc["deaths", "notes"]
+    assert y.loc["pop_change", "value"] == pytest.approx(-350.0)
+    assert y.loc["pop_change", "value_status"] == STATUS_CONTROLLED
+    assert y.loc["net_mig", "value"] == pytest.approx(-350.0 - (500.0 - 700.0))
+    assert y.loc["international_mig", "value"] == pytest.approx(20.0)
+    assert y.loc["domestic_mig", "value"] == pytest.approx(-150.0 - 20.0)
+    assert y.loc["residual", "value"] == 0.0
+    estimated = y.drop(index="pop_change")
+    assert (estimated["value_status"] == STATUS_ESTIMATED).all()
+    assert (y["source"] == "popfc_launch").all()
+    assert set(y["vintage"]) == {"v2024+v2025"}
+    assert "500; observed" in y.loc["births", "notes"]
+    assert (_year(h, 2024)["value_status"] == STATUS_OBSERVED).all()
+
+
+def test_component_history_age_adjustment_scales_by_expected_events():
+    detail = pd.concat([_detail(2023, 100.0), _detail(2024, 110.0)])
+    totals = _vintage_totals({2024: 60_000, 2025: 59_650})
+    h = _history(_components([2024]), totals, detail)
+    check_component_identities(h)
+    y = _year(h, 2025)
+    # Every cell grew 10% between 2023 and 2024, so fixed rates imply 10% more events.
+    assert y.loc["births", "value"] == pytest.approx(550.0)
+    assert y.loc["deaths", "value"] == pytest.approx(770.0)
+    assert y.loc["births", "method"] == METHOD_AGE_ADJUSTED
+    assert y.loc["net_mig", "value"] == pytest.approx(-350.0 - (550.0 - 770.0))
+
+
+def test_component_history_age_adjustment_falls_back_without_two_years_of_detail():
+    totals = _vintage_totals({2024: 60_000, 2025: 59_650})
+    y = _year(_history(_components([2024]), totals, _detail(2024)), 2025)
+    assert y.loc["births", "value"] == pytest.approx(500.0)
+    assert y.loc["deaths", "method"] == METHOD_CARRIED
+
+
+def test_component_history_age_adjustment_needs_detail_and_survival():
+    totals = _vintage_totals({2024: 60_000, 2025: 59_650})
+    with pytest.raises(ValueError, match="needs `detail` and `survival`"):
+        build_component_history(_components([2024]), totals, adjust_for_age_structure=True)
+
+
+def test_component_history_two_year_gap_builds_on_its_own_estimate():
+    totals = _vintage_totals({2024: 60_000, 2025: 59_650, 2026: 59_400})
+    h = _history(_components([2024]), totals)
+    check_component_identities(h)
+    y = _year(h, 2026)
+    assert y.loc["births", "value"] == pytest.approx(500.0)
+    assert "500; estimated" in y.loc["births", "notes"]
+    assert y.loc["net_mig", "value"] == pytest.approx(-250.0 + 200.0)
+    assert y.loc["pop_change", "value"] == pytest.approx(-250.0)
+
+
+def test_component_history_needs_both_published_totals():
+    with pytest.raises(ValueError, match="no published total for 2024"):
+        _history(_components([2024]), _vintage_totals({2025: 59_650}), launch_year=2025)
+
+
+def test_check_component_identities_raises_when_components_do_not_add_up():
+    h = _history(_components([2024]), _vintage_totals({2024: 60_000}))
+    h.loc[h["measure"] == "net_mig", "value"] += 10.0
+    with pytest.raises(AssertionError, match="do not add up"):
+        check_component_identities(h)

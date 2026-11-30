@@ -18,6 +18,7 @@ Outputs written by `write_final_exports()`:
 | `summary_headline.csv`            | one-row-per-scenario headline numbers  |
 | `launch_summary.csv`              | launch-year total + provenance, all 62 NY counties |
 | `launch_population.csv`           | launch-year age × sex + per-row provenance (cohort) |
+| `launch_components.csv`           | births, deaths, migration by year, each value observed / controlled / estimated (cohort) |
 | `launch_component_coverage.csv`   | latest published year per component of change (cohort) |
 
 Counties exported: Washington plus the 5 validation-cohort counties.
@@ -169,6 +170,17 @@ def write_launch_population(
     return path
 
 
+def write_launch_components(
+    out_dir: Path, cohort: Iterable[str] = VALIDATION_COHORT
+) -> Path:
+    """Components of change through the launch year, with status (cohort)."""
+    src = pd.read_parquet(DATA_INTERIM / "launch_components.parquet")
+    src = src[src["geoid"].isin(list(cohort))]
+    path = out_dir / "launch_components.csv"
+    src.to_csv(path, index=False)
+    return path
+
+
 def write_launch_component_coverage(
     out_dir: Path, cohort: Iterable[str] = VALIDATION_COHORT
 ) -> Path:
@@ -193,5 +205,6 @@ def write_final_exports(out_dir: Path | None = None) -> dict[str, Path]:
         "summary_headline":            write_summary_headline(out_dir),
         "launch_summary":              write_launch_summary(out_dir),
         "launch_population":           write_launch_population(out_dir),
+        "launch_components":           write_launch_components(out_dir),
         "launch_component_coverage":   write_launch_component_coverage(out_dir),
     }

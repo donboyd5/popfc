@@ -653,9 +653,10 @@ rescaling factor at each year is `county_annual_target / sum_of_interpolated_tow
 applied uniformly to all 17 towns at that year — so within-year town shares
 are preserved while the annual sum hits the county target on the nose.
 
-For 2022, the county "target" is the sum of the ACS-based town totals (no
-external county anchor since 2022 predates the cohort-component forecast).
-For 2023–2047, the target is the county forecast at the corresponding year.
+For 2022, the county "target" is the sum of the ACS-based town totals.
+For years after 2022 and before the county forecast's launch year, the
+target is the published county total from `population_reconciled.parquet`.
+From the launch year on, the target is the county forecast.
 """),
     code("""
 SELECTED_SOUTHERN = ["Cambridge town", "White Creek town", "Jackson town",
@@ -682,6 +683,10 @@ county_baseline_annual = (
     wash_county[wash_county["scenario"] == "baseline"]
     .set_index("year")["population"].astype(float)
 )
+county_published = (
+    pd.read_parquet(DATA_INTERIM / "population_reconciled.parquet")
+    .query("geoid == @WASHINGTON").set_index("year")["population"].astype(float)
+)
 county_target = pd.Series(index=ANNUAL_YEARS, dtype=float)
 county_target.loc[BASE_YEAR_TOWN] = float(town_annual[BASE_YEAR_TOWN].sum())
 for y in ANNUAL_YEARS:
@@ -689,6 +694,8 @@ for y in ANNUAL_YEARS:
         continue
     if y in county_baseline_annual.index:
         county_target.loc[y] = float(county_baseline_annual.loc[y])
+    elif y in county_published.index:
+        county_target.loc[y] = float(county_published.loc[y])
 
 # Rescale so interpolated town sums hit the county target exactly.
 town_sums_annual = town_annual.sum(axis=0)

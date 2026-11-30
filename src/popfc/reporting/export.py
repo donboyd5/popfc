@@ -16,6 +16,9 @@ Outputs written by `write_final_exports()`:
 | `town_forecast_totals.csv`        | year × scenario × MCD totals, Washington |
 | `town_forecast_agesex.parquet`    | full age-band × sex × scenario, towns  |
 | `summary_headline.csv`            | one-row-per-scenario headline numbers  |
+| `launch_summary.csv`              | launch-year total + provenance, all 62 NY counties |
+| `launch_population.csv`           | launch-year age × sex + per-row provenance (cohort) |
+| `launch_component_coverage.csv`   | latest published year per component of change (cohort) |
 
 Counties exported: Washington plus the 5 validation-cohort counties.
 """
@@ -147,6 +150,36 @@ def write_summary_headline(out_dir: Path) -> Path:
     return path
 
 
+def write_launch_summary(out_dir: Path) -> Path:
+    """Launch-year total, status, and source vintages for every NY county."""
+    src = pd.read_parquet(DATA_INTERIM / "launch_summary.parquet")
+    path = out_dir / "launch_summary.csv"
+    src.to_csv(path, index=False)
+    return path
+
+
+def write_launch_population(
+    out_dir: Path, cohort: Iterable[str] = VALIDATION_COHORT
+) -> Path:
+    """Launch-year age × sex population with per-row provenance (cohort)."""
+    src = pd.read_parquet(DATA_INTERIM / "launch_population.parquet")
+    src = src[src["geoid"].isin(list(cohort))]
+    path = out_dir / "launch_population.csv"
+    src.to_csv(path, index=False)
+    return path
+
+
+def write_launch_component_coverage(
+    out_dir: Path, cohort: Iterable[str] = VALIDATION_COHORT
+) -> Path:
+    """Latest published year of each component of change (cohort)."""
+    src = pd.read_parquet(DATA_INTERIM / "launch_component_coverage.parquet")
+    src = src[src["geoid"].isin(list(cohort))]
+    path = out_dir / "launch_component_coverage.csv"
+    src.to_csv(path, index=False)
+    return path
+
+
 def write_final_exports(out_dir: Path | None = None) -> dict[str, Path]:
     """Run every export and return a dict of {name: path}."""
     out_dir = _ensure_dir(Path(out_dir) if out_dir is not None else DATA_FINAL)
@@ -158,4 +191,7 @@ def write_final_exports(out_dir: Path | None = None) -> dict[str, Path]:
         "town_forecast_totals":        write_town_forecast_totals(out_dir),
         "town_forecast_agesex":        write_town_forecast_agesex(out_dir),
         "summary_headline":            write_summary_headline(out_dir),
+        "launch_summary":              write_launch_summary(out_dir),
+        "launch_population":           write_launch_population(out_dir),
+        "launch_component_coverage":   write_launch_component_coverage(out_dir),
     }

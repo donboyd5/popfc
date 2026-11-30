@@ -26,13 +26,14 @@ CELLS = [
 
 **Goal.** Build a continuous single-year-of-age × sex population series for
 Washington County (and statewide for all 62 NY counties at the level of
-detail Census provides), spanning **1990 to 2024**, by stitching two
+detail Census provides), spanning **1990 to the latest Census vintage**
+(2025 as of Vintage 2025), by stitching two
 methodologically distinct sources:
 
 | Source       | Years     | Geography      | Methodology |
 |--------------|-----------|----------------|-------------|
 | CDC Bridged-Race | 1990–2020 | Washington only | NCHS bridged-race intercensal/postcensal estimates of July-1 resident population |
-| Census SYA       | 2020–2024 | All 62 NY counties | Census PEP unbridged 4/1/2020 enumeration + July-1 estimates |
+| Census SYA       | 2020–latest | All 62 NY counties | Census PEP unbridged 4/1/2020 enumeration + July-1 estimates |
 
 These do not agree at 2020 by construction (different race-bridging,
 different population universe). This notebook quantifies the seam and
@@ -41,7 +42,7 @@ use as the base year.
 
 ## Output
 
-- `data_interim/county_agesex_1990_2024.parquet` — long-format
+- `data_interim/county_agesex.parquet` — long-format
   AGESEX_LONG_COLUMNS frame, both sources stacked with provenance
   (`source` column distinguishes `cdc_bridged` vs `census_sya`).
 """),
@@ -61,6 +62,10 @@ pd.set_option("display.width", 160)
 pd.set_option("display.max_columns", 40)
 
 WASHINGTON = FULL_FIPS  # '36115'
+COUNTY_NAMES = {
+    "36115": "Washington", "36091": "Saratoga", "36113": "Warren",
+    "36083": "Rensselaer", "36031": "Essex", "36021": "Columbia",
+}
 """),
     # ---------------------------------------------------------------
     md("""
@@ -255,7 +260,7 @@ clean.
     md("""
 ## 3. Time series of total population at the seam
 
-Show CDC 1990–2020 alongside Census SYA 2020–2024 for Washington. The
+Show CDC 1990–2020 alongside Census SYA 2020–latest for Washington. The
 2020 step indicates the methodology break.
 """),
     code("""
@@ -279,7 +284,7 @@ ax.scatter(sya_yearly_cen.index, sya_yearly_cen.values,
            marker="D", s=40, color="C3", zorder=5,
            label="Census SYA (4/1/2020 Census)")
 ax.axvline(2020, color="grey", linewidth=0.8, alpha=0.5)
-ax.set_title("Washington County — total population by source, 1990–2024")
+ax.set_title(f"Washington County — total population by source, 1990–{int(sya['year'].max())}")
 ax.set_xlabel("year")
 ax.set_ylabel("population")
 ax.grid(True, alpha=0.3)
@@ -295,15 +300,15 @@ print(f"  Census SYA 7/1/2020:    {int(sya_yearly_est.loc[2020]):,}")
 """),
     # ---------------------------------------------------------------
     md("""
-## 4. Build the stitched 1990–2024 age/sex frame
+## 4. Build the stitched age/sex frame
 
-Concatenate CDC (1990–2019) with Census SYA (2020–2024). For the 2020
+Concatenate CDC (1990–2019) with Census SYA (2020–latest). For the 2020
 seam year we have a choice:
 
 - Use **CDC bridged** (consistent with 1990–2019 methodology).
 - Use **Census SYA 4/1/2020 Census** (decennial enumeration, the ground
   truth April-1 anchor).
-- Use **Census SYA 7/1/2020 estimate** (consistent with 2021–2024
+- Use **Census SYA 7/1/2020 estimate** (consistent with the post-2020
   methodology).
 
 We keep **all three** by carrying source/kind provenance, and leave the
@@ -317,7 +322,7 @@ choice to whoever consumes the frame for a specific use:
 """),
     code("""
 # CDC contributes 1990-2020 (we keep the 2020 row for comparison; consumer filters).
-# SYA contributes 2020-2024 (both kinds).
+# SYA contributes 2020-latest (both kinds).
 stitched = pd.concat([cdc_agesex, sya], ignore_index=True)
 print(f"stitched rows: {len(stitched):,}")
 print(f"source × kind × year coverage:")
@@ -356,11 +361,71 @@ qa_agesex(stitched)
 """),
     # ---------------------------------------------------------------
     md("""
+## 5b. Does the age × sex detail foot to the reconciled county totals?
+
+Notebook 01 picks one authoritative July-1 total per (county, year).
+From 2020 on that total is the latest Census PEP vintage. The Census
+Bureau builds its single-year-of-age file from the same estimates, so
+when both files come from the **same vintage** the detail sums to the
+total exactly. A nonzero gap means the two files come from different
+vintages (each spring the Census Bureau posts county totals about three
+months before the age × sex detail). `popfc.launch` handles that case
+for the forecast launch year by scaling the detail to the total and
+labeling it `controlled`.
+"""),
+    code("""
+reconciled = pd.read_parquet(DATA_INTERIM / "population_reconciled.parquet")
+detail_sum = (
+    sya[sya["kind"] == "estimate"]
+    .groupby(["geoid", "geography", "year", "vintage"])["population"].sum()
+    .astype(int).rename("detail_sum").reset_index()
+)
+foot = detail_sum.merge(
+    reconciled[["geoid", "year", "population", "source", "vintage"]]
+    .rename(columns={"population": "reconciled_total", "source": "total_source",
+                     "vintage": "total_vintage"}),
+    on=["geoid", "year"], how="left",
+)
+foot["gap"] = foot["detail_sum"] - foot["reconciled_total"].astype("Int64")
+foot["gap_pct"] = 100.0 * foot["gap"].astype(float) / foot["reconciled_total"].astype(float)
+
+latest_total_year = int(reconciled["year"].max())
+latest_detail_year = int(detail_sum["year"].max())
+print(f"latest reconciled total: {latest_total_year}   latest age × sex detail: {latest_detail_year}")
+print(f"detail vintage(s): {sorted(foot['vintage'].unique())}   "
+      f"total vintage(s) 2020+: {sorted(foot['total_vintage'].dropna().unique())}")
+print(f"county-years compared: {len(foot):,}; with a nonzero gap: {int((foot['gap'] != 0).sum())}; "
+      f"max |gap|: {int(foot['gap'].abs().max())} persons")
+print()
+show = foot[foot["geoid"].isin(COUNTY_NAMES)].copy()
+show.insert(1, "county", show["geoid"].map(COUNTY_NAMES))
+print("Gap (detail sum − reconciled total), persons, cohort counties:")
+print(show.pivot(index=["geoid", "county"], columns="year", values="gap").to_string())
+"""),
+    code("""
+fig, ax = plt.subplots(figsize=(10, 3.8))
+for year, sub_y in foot.groupby("year"):
+    ax.scatter([year] * len(sub_y), sub_y["gap_pct"], s=18, alpha=0.6, color="C0")
+worst = foot.reindex(foot["gap_pct"].abs().sort_values(ascending=False).index).head(3)
+for _, r in worst[worst["gap"] != 0].iterrows():
+    ax.annotate(r["geography"].replace(" County", ""), (r["year"], r["gap_pct"]),
+                xytext=(6, 2), textcoords="offset points", fontsize=8)
+ax.axhline(0, color="black", linewidth=0.6)
+ax.set_xlabel("year")
+ax.set_ylabel("gap, % of reconciled total")
+ax.set_title("Age × sex detail minus reconciled total, all 62 NY counties "
+             "(every dot at zero = same-vintage files)")
+ax.grid(True, alpha=0.3)
+fig.tight_layout()
+plt.show()
+"""),
+    # ---------------------------------------------------------------
+    md("""
 ## 6. Save interim parquet
 """),
     code("""
 DATA_INTERIM.mkdir(parents=True, exist_ok=True)
-out_path = DATA_INTERIM / "county_agesex_1990_2024.parquet"
+out_path = DATA_INTERIM / "county_agesex.parquet"
 stitched.to_parquet(out_path, index=False)
 print(f"wrote {out_path}  ({len(stitched):,} rows)")
 """),

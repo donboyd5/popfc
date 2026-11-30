@@ -41,13 +41,14 @@ rebanded to top-code 85 (matching Census SYA / CDC top-code). Applied
 uniformly to all NY counties (no county-specific mortality refinement
 in v1; that's Phase-4 USALEEP territory if needed).
 
-Year-pairs available: 2020-21, 2021-22, 2022-23, 2023-24 (4 pairs from
-Census SYA). Rates are averaged across the three pairs to reduce noise.
+Year-pairs available: every consecutive pair of July-1 estimates in the
+Census SYA file (2020-21 through 2024-25 = 5 pairs under Vintage 2025).
+We average the rates across all pairs to reduce noise.
 
 ## Caveat
 
-Single-year, single-age county-level residuals are noisy. With only 3
-year-pairs of data, the smoothing is mild. The engine consuming these
+Single-year, single-age county-level residuals are noisy. With only a
+handful of year-pairs, the smoothing is mild. The engine consuming these
 should expect outlier rates and can layer additional smoothing or
 capping if instability shows up in long-horizon projections.
 
@@ -91,8 +92,8 @@ TOP_CODE_AGE = 85
 ## 1. Load population data and rebanded survival rates
 """),
     code("""
-agesex = pd.read_parquet(DATA_INTERIM / "county_agesex_1990_2024.parquet")
-# Census SYA July-1 estimates (all 62 NY counties, 2020-2024).
+agesex = pd.read_parquet(DATA_INTERIM / "county_agesex.parquet")
+# Census SYA July-1 estimates (all 62 NY counties, 2020-latest).
 pop = agesex[
     (agesex["source"] == "census_sya")
     & (agesex["kind"] == "estimate")
@@ -108,7 +109,7 @@ print(survival.groupby("band_type").size().to_string())
 """),
     # ---------------------------------------------------------------
     md("""
-## 2. Build net migration rates (statewide, averaged across 3 year-pairs)
+## 2. Build net migration rates (statewide, averaged across all year-pairs)
 """),
     code("""
 m = build_net_migration_rates(
@@ -124,7 +125,7 @@ print()
 print("m_rate summary (all county-sex-age cells):")
 print(m["m_rate"].astype(float).describe().to_string())
 print()
-# Year basis (should be the same string everywhere given 3 pairs)
+# Year basis (the same string everywhere: every county has the same pairs)
 print("year_basis sample:", m["year_basis"].iloc[0])
 """),
     # ---------------------------------------------------------------
@@ -161,8 +162,9 @@ We then convert to a rate per source-age person:
 
 Positive values mean net in-migration into age x+1 from outside the
 county; negative values mean net out-migration. Census SYA gives us
-three year-pairs (2020→21, 2021→22, 2022→23); we average rates across
-the three pairs to reduce noise. The averaged rate is what the
+one year-pair per consecutive pair of July-1 estimates (2020→21 through
+2024→25 under Vintage 2025); we average rates across all pairs to
+reduce noise. The averaged rate is what the
 cohort-component engine in notebook 08 applies year by year.
 
 ### Reading the plot
@@ -377,11 +379,11 @@ disproportionate net swings there.
 
 - `net_migration_rates.parquet` (built above) — m_total per cell
 - `county_components.parquet` — PEP `domestic_mig` + `international_mig`
-- ACS B07001 5-year 2019-2023 — age × mobility-origin (via
-  `popfc.data.acs.load_acs5_group`)
+- ACS B07001, latest 5-year release on disk (`LATEST_ACS5_YEAR`) —
+  age × mobility-origin (via `popfc.data.acs.load_acs5_group`)
 """),
     code("""
-from popfc.data.acs import load_acs5_group, GEO_COUNTY
+from popfc.data.acs import LATEST_ACS5_YEAR, load_acs5_group, GEO_COUNTY
 from popfc.models.migration import (
     b07001_age_component_shape,
     expand_age_shape_to_single_year,
@@ -394,11 +396,12 @@ components = pd.read_parquet(DATA_INTERIM / "county_components.parquet")
 print(f"components rows: {len(components):,}; "
       f"measures: {sorted(components['measure'].unique())}")
 
-# Pull / read-from-cache ACS B07001 for all NY counties (5-year 2019-2023).
+# Pull / read-from-cache ACS B07001 for all NY counties, latest 5-year release.
 b07001 = load_acs5_group(
-    "B07001", year=2023, geography=GEO_COUNTY, state_fips="36",
+    "B07001", year=LATEST_ACS5_YEAR, geography=GEO_COUNTY, state_fips="36",
 )
-print(f"B07001 rows: {len(b07001):,}, counties: {b07001['geoid'].nunique()}")
+print(f"B07001 (ACS 5-year {LATEST_ACS5_YEAR - 4}-{LATEST_ACS5_YEAR}) rows: {len(b07001):,}, "
+      f"counties: {b07001['geoid'].nunique()}")
 """),
     md("""
 ### 7a. Age × mobility-origin shape (NY state-aggregate)
@@ -413,7 +416,7 @@ are excluded — they're not migrants.
 shape_band = b07001_age_component_shape(b07001, state_filter="36")
 shape_single = expand_age_shape_to_single_year(shape_band, top_code_age=TOP_CODE_AGE)
 
-print("f_dom by age band (NY state-aggregate, B07001 2019-2023):")
+print(f"f_dom by age band (NY state-aggregate, B07001 {LATEST_ACS5_YEAR - 4}-{LATEST_ACS5_YEAR}):")
 print(shape_band[["age_band", "domestic", "international", "f_dom"]]
       .to_string(index=False, float_format=lambda x: f'{x:,.0f}' if x > 10 else f'{x:.4f}'))
 
@@ -453,7 +456,8 @@ plt.show()
 ### 7b. County-level domestic share (`p_dom_county`)
 
 `p_dom_county = sum(domestic_mig) / (sum(domestic_mig) + sum(international_mig))`
-over the past 5 PEP years. It's a *signed* factor — counties where one
+over the six most recent PEP component years (`SHARE_YEARS`, ending at
+the latest published year). It's a *signed* factor — counties where one
 component is negative and the other positive will have `p_dom_county`
 outside `[0, 1]`. That's not a probability — it's the cell-level
 multiplier the engine applies when splitting `m_total` into components.
@@ -461,11 +465,18 @@ Counties with `|p_dom_county| > 5` are flagged unstable because their
 net is small relative to their offsetting components.
 """),
     code("""
+pep_mig = components[
+    (components["source"] == "census_pep") & (components["measure"] == "domestic_mig")
+    & components["value"].notna()
+]
+LATEST_COMPONENT_YEAR = int(pep_mig["year"].max())
+SHARE_YEARS = (LATEST_COMPONENT_YEAR - 5, LATEST_COMPONENT_YEAR)
+print(f"domestic/international share window: PEP component years {SHARE_YEARS[0]}-{SHARE_YEARS[1]}")
 decomp = decompose_net_migration(
     net_mig=m,
     pep_components=components,
     age_shape_single_year=shape_single,
-    share_years=(2019, 2024),
+    share_years=SHARE_YEARS,
 )
 print(f"decomp rows: {len(decomp):,}, cols: {list(decomp.columns)}")
 

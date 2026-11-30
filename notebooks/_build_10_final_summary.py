@@ -28,7 +28,7 @@ The Washington County population forecast in five sections:
 2. Cohort context: Washington vs five demographic neighbors.
 3. Decomposition: how much of the decline is natural change (births −
    deaths) vs net migration.
-4. Age structure: 2024 vs 2050 pyramids.
+4. Age structure: launch year vs 2050 pyramids.
 5. Town view: trajectory per MCD, town shares of the county.
 
 At the end, the notebook regenerates the `data_final/` exports
@@ -51,14 +51,20 @@ pd.set_option("display.width", 160)
 pd.set_option("display.max_columns", 40)
 
 WASHINGTON = FULL_FIPS
-BASE_YEAR = 2024  # Forecast base year — driven by the latest SYA vintage (V2024).
-
 # Load the key artifacts produced by Notebooks 01-09.
 hist = pd.read_parquet(DATA_INTERIM / "population_reconciled.parquet")
 components = pd.read_parquet(DATA_INTERIM / "county_components.parquet")
 county_fc = pd.read_parquet(DATA_INTERIM / "county_forecasts.parquet")
 town_fc = pd.read_parquet(DATA_INTERIM / "town_forecasts.parquet")
+launch_summary = pd.read_parquet(DATA_INTERIM / "launch_summary.parquet")
 pad = load_cornell_pad()["totals"]
+
+# Launch year = latest year with a published county total (set in Notebook 08).
+BASE_YEAR = int(county_fc["year"].min())
+wash_launch = launch_summary[launch_summary["geoid"] == WASHINGTON].iloc[0]
+print(f"launch year: {BASE_YEAR}; Washington launch population "
+      f"{wash_launch['population']:,.0f} ({wash_launch['value_status']})")
+print(" ", wash_launch["notes"])
 
 print(f"reconciled history: {len(hist):,} rows")
 print(f"components:         {len(components):,} rows")
@@ -121,7 +127,7 @@ ax.text(SPECULATIVE_AFTER + 0.2, ax.get_ylim()[0] + 0.02 * (ax.get_ylim()[1] - a
         "more speculative beyond 2035",
         ha="left", va="bottom", fontsize=8, color="grey", style="italic")
 ax.set_xlim(left=HIST_START_YEAR - 0.5)
-ax.set_title("Washington County, NY — population history and forecast (focus on 2024-2035)")
+ax.set_title(f"Washington County, NY — population history and forecast (focus on {BASE_YEAR}-2035)")
 ax.set_xlabel("year"); ax.set_ylabel("population")
 ax.grid(True, alpha=0.3)
 ax.legend(loc="lower left")
@@ -204,8 +210,9 @@ from popfc.models.fertility import (
 
 # Births per year from the forecast.
 asfr = pd.read_parquet(DATA_INTERIM / "asfr.parquet")
+ASFR_YEAR = int(asfr.loc[asfr["year"] <= BASE_YEAR, "year"].max())
 wash_asfr = (
-    asfr[(asfr["geoid"] == WASHINGTON) & (asfr["year"] == BASE_YEAR)]
+    asfr[(asfr["geoid"] == WASHINGTON) & (asfr["year"] == ASFR_YEAR)]
     .set_index("age")["asfr_per_1000"].astype(float)
 )
 
@@ -267,7 +274,8 @@ print(f"(Approximation: deaths use the latest observed rate × population each y
 
 The cohort-component engine doesn't separately model domestic and
 international migration; it applies a single net migration rate per
-age × sex × county derived from the 3-year-average residual method.
+age × sex × county derived from the residual method, averaged across
+every year-pair since 2020.
 But Census PEP publishes the two flows separately in its historical
 components data, and the recent split is informative.
 
@@ -332,20 +340,22 @@ fig.tight_layout()
 plt.show()
 """),
     md("""
-**What the plot shows.** Washington's net migration has been dominated
-by domestic outflows for most of the 2011–2024 period, with international
-flows contributing small positive amounts. **2022–2024 mark a notable
-shift**: international net migration ramped from its long-run level
-of ~+10–20/yr to **+146 in 2023 and +175 in 2024**, partly offsetting
-the domestic outflow. 2024 in particular shows the components roughly
-canceling — domestic −161, international +175, net +14, essentially
-flat after years of population loss via migration.
+**What the plot shows** (Census PEP Vintage 2025 values; the Census
+Bureau revises earlier years with each vintage, so read the printed
+table above for the current figures). Domestic outflows dominated
+Washington's net migration for most of 2011–2025, with international
+flows contributing small positive amounts of roughly +10 to +20 a year
+through 2019 and less in 2020–2021. **International net migration then rose**: +98 in 2023,
++162 in 2024, and +130 in 2025. Domestic migration swung widely over the
+same years: +161 in 2022, −630 in 2023, −148 in 2024, and −364 in 2025.
+In 2024 the two components nearly canceled (net +14); in 2025 the
+domestic outflow again outweighed international arrivals (net −234).
 
-This international uptick is consistent with the national post-COVID
+The international rise is consistent with the national post-COVID
 immigration rebound and is worth tracking in future updates. The
-forecast engine bakes in a single net migration rate per age × sex
-based on 2020–2023 residuals, so the projection averages over these
-flows rather than projecting either component separately.
+forecast engine applies a single net migration rate per age × sex,
+averaged across every year-pair since 2020, so the projection averages
+over these flows rather than projecting either component separately.
 """),
     # ---------------------------------------------------------------
     md("""
@@ -493,7 +503,7 @@ for geoid, name in COHORT_GEOIDS.items():
         nb02 = 0
 
     # NB 03 — single number: 2020 (estimate - census) gap as % of census.
-    sya = pd.read_parquet(DATA_INTERIM / "county_agesex_1990_2024.parquet")
+    sya = pd.read_parquet(DATA_INTERIM / "county_agesex.parquet")
     sya_g = sya[(sya["geoid"] == geoid) & (sya["year"] == 2020) & (sya["source"] == "census_sya")]
     cen = sya_g[sya_g["kind"] == "census"]["population"].sum()
     est = sya_g[sya_g["kind"] == "estimate"]["population"].sum()
@@ -557,7 +567,10 @@ for name, p in paths.items():
 | File                             | Purpose                                |
 |----------------------------------|----------------------------------------|
 | `summary_headline.csv`           | One-row-per-scenario county totals at key years |
-| `washington_history.csv`         | Reconciled annual pop 2000-2025        |
+| `washington_history.csv`         | Reconciled annual pop 2000-latest      |
+| `launch_summary.csv`             | Launch-year total per county + provenance |
+| `launch_population.csv`          | Launch-year age × sex per cohort county + provenance |
+| `launch_component_coverage.csv`  | Latest published year of each component of change |
 | `washington_components.csv`      | Births / deaths / migration history    |
 | `county_forecast_totals.csv`     | Cohort counties × year × scenario      |
 | `county_forecast_agesex.parquet` | Full age × sex × year × scenario       |
@@ -575,7 +588,7 @@ column in every `data_interim/` and `data_final/` artifact.
 
 - 01: reconciled population
 - 02: components of change
-- 03: age × sex stitched 1990-2024
+- 03: age × sex stitched 1990-latest
 - 04: external data quick-look (ACS, NCHS life tables)
 - 05: ASFR
 - 06: survival rates

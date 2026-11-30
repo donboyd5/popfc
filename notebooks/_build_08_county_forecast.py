@@ -21,10 +21,18 @@ CELLS = [
     md("""
 # 08 — County Forecast (Phase 3 deliverable)
 
-**Goal.** Run the cohort-component engine from the 2024 base year to
+**Goal.** Run the cohort-component engine from the launch year to
 2050 for Washington County and the 5 validation-cohort counties, under
 three scenarios (low / baseline / high), and compare against the
 Cornell PAD projection benchmark.
+
+**Launch rule.** The forecast launches from the **latest year for which
+the Census Bureau has published a county total** (2025 under Vintage
+2025), and the launch population sums to that published total. §1b
+builds the launch population with `popfc.launch` and records, for every
+value, whether it is `observed`, `controlled` (published detail scaled
+to a newer published total), or `estimated` (older detail aged forward
+by the engine, then scaled to the published total).
 
 ## Inputs
 
@@ -35,12 +43,16 @@ All produced by earlier Phase-3 notebooks:
 | `data_interim/survival_rates.parquet`        | 06 |
 | `data_interim/asfr.parquet`                  | 05 |
 | `data_interim/net_migration_rates.parquet`   | 07 |
-| `data_interim/county_agesex_1990_2024.parquet` (base) | 03 |
+| `data_interim/county_agesex.parquet` (age × sex detail) | 03 |
+| `data_interim/population_reconciled.parquet` (control totals) | 01 |
+| `data_interim/county_components.parquet` (component coverage) | 02 |
 | `data_raw/cornell/padprojections115.xls` (benchmark) | Cornell |
 
-Survival is NCHS NY State 2022 (rebanded to top-code 85). ASFR is the
-county-specific scaled-to-2024 schedule. Net migration is the
-2020-2024 four-year average per county-sex-age.
+Survival is NCHS NY State 2022 (rebanded to top-code 85), with the
+USALEEP-adjusted schedule for Washington. ASFR is the county-specific
+schedule scaled to launch-year births. Net migration is the average
+residual rate per county-sex-age across every year-pair in the Census
+single-year-of-age file (2020-21 through 2024-25 under Vintage 2025).
 
 ## Scenarios — historical-reference framework
 
@@ -74,8 +86,14 @@ implementation.
 
 ## Output
 
-`data_interim/county_forecasts.parquet` — one row per (geoid, year,
-sex, age, scenario), 2024-2050.
+- `data_interim/county_forecasts.parquet` — one row per (geoid, year,
+  sex, age, scenario), launch year through 2050.
+- `data_interim/launch_population.parquet` — launch-year age × sex
+  population for all 62 NY counties with per-row provenance.
+- `data_interim/launch_summary.parquet` — one row per county: launch
+  total, status, method, control total, and source vintages.
+- `data_interim/launch_component_coverage.parquet` — latest published
+  year of each component of change, per county and source.
 """),
     # ---------------------------------------------------------------
     code("""
@@ -86,6 +104,14 @@ import numpy as np
 import pandas as pd
 
 from popfc.data.cornell import load_cornell_pad
+from popfc.launch import (
+    build_launch_population,
+    check_launch_foots,
+    component_coverage,
+    latest_published_total_year,
+    launch_summary,
+    make_engine_ager,
+)
 from popfc.models.cohort_component import (
     PROJECTION_COLUMNS,
     project_one_county,
@@ -97,7 +123,6 @@ from popfc.paths import DATA_INTERIM, FULL_FIPS
 pd.set_option("display.width", 160)
 pd.set_option("display.max_columns", 40)
 
-BASE_YEAR = 2024
 END_YEAR = 2050
 TOP_CODE_AGE = 85
 WASHINGTON = FULL_FIPS
@@ -131,13 +156,134 @@ print(f"asfr rows: {len(asfr_all):,}; latest year: {asfr_all['year'].max()}")
 net_mig = pd.read_parquet(DATA_INTERIM / "net_migration_rates.parquet")
 print(f"net migration rows: {len(net_mig):,}")
 
-agesex = pd.read_parquet(DATA_INTERIM / "county_agesex_1990_2024.parquet")
-base_all = agesex[
-    (agesex["source"] == "census_sya")
-    & (agesex["kind"] == "estimate")
-    & (agesex["year"] == BASE_YEAR)
-][["geoid", "geography", "sex", "age", "population"]].copy()
-print(f"base pop rows: {len(base_all):,}; counties: {base_all['geoid'].nunique()}")
+agesex = pd.read_parquet(DATA_INTERIM / "county_agesex.parquet")
+detail = agesex[(agesex["source"] == "census_sya") & (agesex["kind"] == "estimate")].copy()
+pop_reconciled = pd.read_parquet(DATA_INTERIM / "population_reconciled.parquet")
+components = pd.read_parquet(DATA_INTERIM / "county_components.parquet")
+print(f"age × sex detail: {len(detail):,} rows; counties: {detail['geoid'].nunique()}; "
+      f"years {detail['year'].min()}-{detail['year'].max()}; vintage {sorted(detail['vintage'].unique())}")
+"""),
+    # ---------------------------------------------------------------
+    md("""
+## 1b. Build the launch population (latest published total, with provenance)
+
+`BASE_YEAR` is not a constant: it is the latest year with a published
+county total in `population_reconciled.parquet`. `build_launch_population`
+then produces the age × sex population for that year for **all 62 NY
+counties**:
+
+- If the Census Bureau's age × sex detail reaches the launch year and
+  sums to the published total, we use it unchanged (`observed`).
+- If the detail reaches the launch year but sums to a different total,
+  we scale it to the published total (`controlled`).
+- If the detail stops short of the launch year, the engine ages it
+  forward and we scale the result to the published total (`estimated`).
+"""),
+    code("""
+BASE_YEAR = latest_published_total_year(pop_reconciled)
+print(f"launch year (latest published county total): {BASE_YEAR}")
+
+ager = make_engine_ager(
+    survival, asfr_all, net_mig,
+    survival_geoid_for=lambda g: "36115" if g == WASHINGTON else "36000",
+    top_code_age=TOP_CODE_AGE,
+)
+launch = build_launch_population(
+    detail, pop_reconciled, launch_year=BASE_YEAR, ager=ager, top_code_age=TOP_CODE_AGE,
+)
+check_launch_foots(launch)
+summary = launch_summary(launch)
+
+print(f"launch population: {len(launch):,} rows; counties: {launch['geoid'].nunique()}")
+print()
+print("Launch status, all 62 counties:")
+print(summary.groupby(["value_status", "method", "detail_vintage", "control_vintage"])
+      .agg(n_counties=("geoid", "size"),
+           min_factor=("control_factor", "min"),
+           max_factor=("control_factor", "max"))
+      .to_string())
+print()
+cohort_summary = summary[summary["geoid"].isin(COHORT)].copy()
+cohort_summary.insert(1, "county", cohort_summary["geoid"].map(COHORT))
+print("Cohort counties — launch provenance:")
+print(cohort_summary[["geoid", "county", "year", "population", "value_status", "raw_total",
+                      "control_total", "control_factor", "detail_year", "detail_vintage",
+                      "control_vintage"]]
+      .to_string(index=False, float_format=lambda x: f"{x:,.4f}" if abs(x) < 10 else f"{x:,.0f}"))
+print()
+print("Washington — how we built the launch population:")
+print(" ", summary.loc[summary["geoid"] == WASHINGTON, "notes"].iloc[0])
+
+base_all = launch[["geoid", "geography", "sex", "age", "population"]].copy()
+"""),
+    code("""
+# Diagnostic: scaling factor by county, and Washington's launch pyramid.
+fig, axes = plt.subplots(1, 2, figsize=(14, 4))
+dev = (summary["control_factor"].astype(float) - 1.0) * 100
+axes[0].bar(range(len(summary)), dev.sort_values().to_numpy(), color="C0")
+axes[0].axhline(0, color="black", linewidth=0.6)
+axes[0].set_xlabel("NY counties, sorted")
+axes[0].set_ylabel("control factor − 1 (%)")
+axes[0].set_title(f"Scaling applied to reach the published {BASE_YEAR} total")
+axes[0].grid(True, alpha=0.3)
+if (dev.abs() > 0).any():
+    worst = summary.assign(dev=dev.abs()).nlargest(3, "dev")
+    axes[0].text(0.02, 0.95,
+                 "largest: " + ", ".join(
+                     f"{r.geography.replace(' County', '')} {100 * (r.control_factor - 1):+.2f}%"
+                     for r in worst.itertuples()),
+                 transform=axes[0].transAxes, va="top", fontsize=9)
+else:
+    axes[0].set_ylim(-1, 1)
+    axes[0].text(0.5, 0.75,
+                 f"No scaling needed: all {len(summary)} counties are 'observed'.\\n"
+                 "The age × sex detail and the county totals come from the same\\n"
+                 "Census vintage, so the detail already sums to the total.",
+                 transform=axes[0].transAxes, ha="center", va="center", fontsize=10)
+
+wl = launch[launch["geoid"] == WASHINGTON]
+status_w = summary.loc[summary["geoid"] == WASHINGTON, "value_status"].iloc[0]
+for sex, color, sign in (("M", "C0", -1), ("F", "C1", 1)):
+    s = wl[wl["sex"] == sex].sort_values("age")
+    axes[1].barh(s["age"], sign * s["population"].astype(float), height=0.9, color=color,
+                 alpha=0.7, label=f"launch ({sex})")
+    if status_w != "observed":
+        axes[1].plot(sign * s["raw_population"].astype(float), s["age"], color="black",
+                     linewidth=0.8, label="before scaling" if sex == "M" else None)
+axes[1].axvline(0, color="black", linewidth=0.6)
+axes[1].set_title(f"Washington {BASE_YEAR} launch pyramid — status: {status_w}")
+axes[1].set_xlabel("population"); axes[1].set_ylabel("age (top-coded at 85)")
+axes[1].legend(loc="upper right"); axes[1].grid(True, alpha=0.3)
+fig.tight_layout()
+plt.show()
+"""),
+    md("""
+### Component coverage at the launch year
+
+The engine does not consume published births, deaths, or migration for
+the launch year directly — it uses rates fitted to history. But the
+published components for the year ending at the launch date are what
+the fertility scaling (Notebook 05) and the migration reference windows
+(§2) rest on. This table shows the latest published year for each
+component and source. A Census PEP component that does not reach the
+launch year would have to be estimated, so the cell below stops the
+notebook if that happens.
+"""),
+    code("""
+coverage = component_coverage(components, BASE_YEAR)
+cov_cohort = coverage[coverage["geoid"] == WASHINGTON].copy()
+cov_cohort.insert(1, "county", "Washington")
+print(f"Washington — component coverage at launch year {BASE_YEAR}:")
+print(cov_cohort.drop(columns=["geography"]).to_string(index=False))
+print()
+pep_cov = coverage[coverage["source"] == "census_pep"]
+print("Census PEP components, all 62 counties — covers launch year?")
+print(pep_cov.groupby("measure")["covers_launch_year"].agg(["sum", "size"])
+      .rename(columns={"sum": "n_covered", "size": "n_counties"}).to_string())
+assert pep_cov["covers_launch_year"].all(), (
+    "A Census PEP component stops before the launch year. No fill-in estimate "
+    "exists for that case yet; build one before running the forecast."
+)
 """),
     # ---------------------------------------------------------------
     md("""
@@ -149,9 +295,6 @@ average net migration rates. These become the engine's `net_mig_delta`
 low, and baseline scenarios.
 """),
     code("""
-components = pd.read_parquet(DATA_INTERIM / "county_components.parquet")
-pop_reconciled = pd.read_parquet(DATA_INTERIM / "population_reconciled.parquet")
-
 ref_periods = historical_reference_periods(
     components, pop_reconciled,
     window_years=5, start_year=2010,
@@ -192,6 +335,9 @@ every per-(age, sex) migration rate uniformly by the same amount,
 preserving shape and changing level.
 """),
     code("""
+ASFR_YEAR = int(asfr_all.loc[asfr_all["year"] <= BASE_YEAR, "year"].max())
+print(f"ASFR schedule year: {ASFR_YEAR} (launch year {BASE_YEAR})")
+
 def _rate_for(ref_df: pd.DataFrame, geoid: str, kind: str) -> float:
     row = ref_df[(ref_df["geoid"] == geoid) & (ref_df["window_kind"] == kind)]
     return float(row["avg_rate"].iloc[0]) if not row.empty else 0.0
@@ -203,9 +349,10 @@ for geoid, name in COHORT.items():
     if base.empty:
         print(f"WARN: no base pop for {geoid} ({name})")
         continue
-    # County-specific base-year ASFR (use as forecast schedule, held constant).
+    # County-specific ASFR for the latest year on or before the launch year
+    # (use as forecast schedule, held constant).
     asfr_c = asfr_all[
-        (asfr_all["geoid"] == geoid) & (asfr_all["year"] == BASE_YEAR)
+        (asfr_all["geoid"] == geoid) & (asfr_all["year"] == ASFR_YEAR)
     ][["age", "asfr_per_1000"]].copy()
     if asfr_c.empty:
         print(f"WARN: no ASFR for {geoid} ({name})")
@@ -309,7 +456,7 @@ ax.text(SPECULATIVE_AFTER + 0.2, ax.get_ylim()[0] + 0.02 * (ax.get_ylim()[1] - a
         ha="left", va="bottom", fontsize=8, color="grey", style="italic")
 ax.set_xlabel("year")
 ax.set_ylabel("population")
-ax.set_title(f"Washington County — history ({HIST_START_YEAR}+) and forecast to 2050 (focus on 2024-2035)")
+ax.set_title(f"Washington County — history ({HIST_START_YEAR}+) and forecast to 2050 (focus on {BASE_YEAR}-2035)")
 ax.grid(True, alpha=0.3)
 ax.legend()
 fig.tight_layout()
@@ -448,7 +595,7 @@ comp_scenarios = {
 for geoid, name in COHORT.items():
     base = base_all[base_all["geoid"] == geoid].copy()
     if base.empty: continue
-    asfr_c = asfr_all[(asfr_all["geoid"] == geoid) & (asfr_all["year"] == BASE_YEAR)
+    asfr_c = asfr_all[(asfr_all["geoid"] == geoid) & (asfr_all["year"] == ASFR_YEAR)
                      ][["age", "asfr_per_1000"]].copy()
     if asfr_c.empty: continue
 
@@ -616,7 +763,7 @@ def decompose_county_scenario(geoid: str, scenario: str = "baseline") -> pd.Data
     delta = totals_by_year.diff()
 
     asfr_c = asfr_all[
-        (asfr_all["geoid"] == geoid) & (asfr_all["year"] == BASE_YEAR)
+        (asfr_all["geoid"] == geoid) & (asfr_all["year"] == ASFR_YEAR)
     ].set_index("age")["asfr_per_1000"].astype(float)
 
     nm_c = net_mig[net_mig["geoid"] == geoid].copy()
@@ -765,7 +912,17 @@ def qa(forecasts: pd.DataFrame) -> None:
     assert list(forecasts.columns) == PROJECTION_COLUMNS
     # No negative populations.
     assert (forecasts["population"].astype(float) >= 0).all(), "negative population"
-    # Base-year totals match input.
+    # Base-year totals equal the published county totals.
+    published = (
+        pop_reconciled[pop_reconciled["year"] == BASE_YEAR]
+        .set_index("geoid")["population"].astype(float)
+    )
+    engine_base = (
+        forecasts[(forecasts["year"] == BASE_YEAR) & (forecasts["scenario"] == "baseline")]
+        .groupby("geoid")["population"].sum().astype(float)
+    )
+    miss = (engine_base - published.reindex(engine_base.index)).abs().max()
+    assert miss < 1e-6, f"launch-year forecast misses the published total by {miss}"
     base_totals = (
         forecasts[forecasts["year"] == BASE_YEAR]
         .groupby(["geoid", "scenario"])["population"].sum()
@@ -792,6 +949,12 @@ out_path = DATA_INTERIM / "county_forecasts.parquet"
 forecasts.to_parquet(out_path, index=False)
 print(f"wrote {out_path}  ({len(forecasts):,} rows)")
 
+for name, frame in (("launch_population", launch), ("launch_summary", summary),
+                    ("launch_component_coverage", coverage)):
+    path = DATA_INTERIM / f"{name}.parquet"
+    frame.to_parquet(path, index=False)
+    print(f"wrote {path}  ({len(frame):,} rows)")
+
 # Component-scenario forecasts (Batch 4b) saved separately — these aren't
 # the production headline forecast; they exist so notebook 10 (or future
 # analyses) can compare the historical-reference framework with the
@@ -804,15 +967,13 @@ print(f"wrote {out_path_c}  ({len(comp_forecasts):,} rows)")
     md("""
 ## Notes and caveats
 
-- **Net migration rates** are averaged across 4 year-pairs (2020-21,
-  2021-22, 2022-23, 2023-24), all of which include pandemic-era
-  disruptions. The baseline projection therefore has a built-in
+- **Net migration rates** are averaged across every year-pair in the
+  Census single-year-of-age file (2020-21 through 2024-25 under Vintage
+  2025), most of which include pandemic-era disruptions. The baseline projection therefore has a built-in
   "recent trends continue" assumption that may be more pessimistic
   than Cornell PAD's pre-pandemic vintage.
-- **Mortality** uses NY state 2022 rates uniformly; no Washington-
-  specific adjustment. USALEEP tract-level data shows Washington
-  tracts cluster near the NY state median e(0), so the bias is
-  expected to be small.
+- **Mortality** uses NY state 2022 rates for the comparison counties
+  and the USALEEP-adjusted schedule for Washington (Notebook 06).
 - **ASFR** uses the national 2023 age pattern scaled to each county's
   observed base-year total births. The age pattern is held fixed across
   forecast years; only the *level* (via the scaling factor) reflects

@@ -11,6 +11,83 @@ the substantive changes. Entries are newest first.
 
 ---
 
+## 2026-11-30 — `feat/launch-2025` (pushed, not yet merged to main)
+
+The forecast now launches from the **latest year with a published
+county total (2025)**, footed to that total, with per-value provenance.
+Implements the standing goal the user set on 2026-11-30.
+
+**Data:** Census PEP **Vintage 2025 single-year-of-age × sex**
+(`cc-est2025-syasex-36.csv`, posted 2026-06-25) is registered,
+downloaded, and the default. We verified its YEAR codes 1-7 against
+`co-est2025-alldata.csv`: every code matches to the person for all 62
+NY counties. `load_census_sya` now picks the code map from the file's
+vintage and refuses a vintage with no verified map.
+
+**New module `popfc.launch`:**
+
+- `latest_published_total_year()` — the launch year, read from
+  `population_reconciled.parquet`.
+- `build_launch_population()` — launch-year age × sex for all 62
+  counties. Each row is `observed`, `controlled`, or `estimated` and
+  carries the pre-scaling value, scaling factor, control total, and
+  source vintages. See `docs/methodology.md` §"Launch year and launch
+  population".
+- `make_engine_ager()` — ages older detail forward one year with the
+  forecast engine when the detail lags the total.
+- `launch_summary()`, `check_launch_foots()`, `component_coverage()`.
+
+**Pipeline:** `county_agesex_1990_2024.parquet` is renamed
+`county_agesex.parquet`. Notebook 03 adds a detail-vs-total footing
+check. Notebook 07 averages five year-pairs (2020-21 through 2024-25),
+reads the latest ACS B07001 on disk (2020-2024; it had been pinned to
+2019-2023), and ends the domestic/international share window at the
+latest component year. Notebook 08 builds the launch population, writes
+`launch_population` / `launch_summary` / `launch_component_coverage`,
+asserts the launch-year forecast equals the published totals, and stops
+if a Census PEP component does not reach the launch year. Notebook 09
+uses published county totals for years before the launch year. Notebook
+10 reads the launch year from the forecast and its migration narrative
+now quotes Vintage 2025 figures. Three launch CSVs join `data_final/`.
+
+**Result (Washington, baseline):** 59,353 in 2025 → 57,544 in 2030 →
+53,266 in 2040 → **48,298 in 2050** (−18.6% from 2025). Low 43,966;
+high 52,172. The previous 2024-launch run gave 47,991 in 2050. Under
+Vintage 2025 all 62 counties are `observed` (detail and totals come
+from the same vintage, so no scaling was needed).
+
+| County | 2050 before | 2050 now |
+|---|---|---|
+| Washington | 47,991 | 48,298 |
+| Saratoga | 239,070 | 240,797 |
+| Warren | 53,107 | 53,625 |
+| Rensselaer | 147,929 | 145,809 |
+| Essex | 27,782 | 28,349 |
+| Columbia | 44,623 | 46,054 |
+
+**Notebook 13 (`13_launch_fill_audit`, standalone):** tests the
+`estimated` path on real data. Vintage 2024 detail aged to 2025 and
+footed to the Vintage 2025 total leaves 2.0% of the statewide
+population in the wrong age × sex cell (2.2% in Washington), against
+2.5% (3.3%) without ageing. The Census Bureau's own revision of the
+2024 structure between vintages is 2.0% (1.7%).
+
+**Tests:** 222 pass (15 new: 12 for `popfc.launch`, 3 for the loader).
+
+**Not done in this batch:**
+
+- Towns still launch from 2022 (ACS 2020-2024 midpoint). They rerun
+  when ACS 2021-2025 arrives.
+- No fill-in estimate exists for a missing county component of change;
+  the pipeline stops instead. Nothing needs one under Vintage 2025.
+- NCHS US life tables 2024 and IRS migration 2023-24 are available but
+  not pulled. Neither feeds the baseline forecast.
+- `feat/yearly-component-tables` (parked WIP) hard-codes
+  `BASE_YEAR = 2024` in `popfc.reporting.yearly_tables`; its four CSVs
+  in `data_final/` predate this refresh.
+
+---
+
 ## 2026-05-28 — `feat/town-forecast-v3` (in progress)
 
 Implements Notebook-12 audit recommendations #1 and #3 — the town

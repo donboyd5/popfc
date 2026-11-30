@@ -18,6 +18,8 @@ Outputs written by `write_final_exports()`:
 | `summary_headline.csv`            | one-row-per-scenario headline numbers  |
 | `launch_summary.csv`              | launch-year total + provenance, all 62 NY counties |
 | `launch_population.csv`           | launch-year age × sex + per-row provenance (cohort) |
+| `town_launch_summary.csv`         | launch-year total + provenance, 17 Washington towns |
+| `town_launch_population.csv`      | launch-year age-band × sex + per-row provenance, 17 Washington towns |
 | `launch_components.csv`           | births, deaths, migration by year, each value observed / controlled / estimated (cohort) |
 | `launch_component_coverage.csv`   | latest published year per component of change (cohort) |
 
@@ -170,6 +172,22 @@ def write_launch_population(
     return path
 
 
+def write_town_launch_summary(out_dir: Path) -> Path:
+    """Launch-year total, status, and source vintages for every Washington town."""
+    src = pd.read_parquet(DATA_INTERIM / "town_launch_summary.parquet")
+    path = out_dir / "town_launch_summary.csv"
+    src.to_csv(path, index=False)
+    return path
+
+
+def write_town_launch_population(out_dir: Path) -> Path:
+    """Launch-year age-band × sex population per town with per-row provenance."""
+    src = pd.read_parquet(DATA_INTERIM / "town_launch_population.parquet")
+    path = out_dir / "town_launch_population.csv"
+    src.to_csv(path, index=False)
+    return path
+
+
 def write_launch_components(
     out_dir: Path, cohort: Iterable[str] = VALIDATION_COHORT
 ) -> Path:
@@ -205,6 +223,8 @@ def write_final_exports(out_dir: Path | None = None) -> dict[str, Path]:
         "summary_headline":            write_summary_headline(out_dir),
         "launch_summary":              write_launch_summary(out_dir),
         "launch_population":           write_launch_population(out_dir),
+        "town_launch_summary":         write_town_launch_summary(out_dir),
+        "town_launch_population":      write_town_launch_population(out_dir),
         "launch_components":           write_launch_components(out_dir),
         "launch_component_coverage":   write_launch_component_coverage(out_dir),
     }

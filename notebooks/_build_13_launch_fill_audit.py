@@ -56,6 +56,9 @@ structure it had published for 2024 in Vintage 2024. No fill-in method
 that starts from Vintage 2024 detail can beat that revision, so §3
 measures it.
 
+§6 tests the fill-in for county components of change and §7 tests the
+town launch population against the 2010 and 2020 censuses.
+
 This notebook is standalone (not part of `make run-all`). It reads raw
 Census files and `data_interim/` outputs and writes nothing.
 """),
@@ -73,6 +76,17 @@ from popfc.launch import (
     check_component_identities,
     check_launch_foots,
     make_engine_ager,
+)
+from popfc.launch_towns import build_town_launch_population, check_town_launch_foots
+from popfc.models.hamilton_perry import (
+    aggregate_history_to_parent,
+    child_woman_ratios,
+    cohort_change_ratios_multi_vintage,
+    population_shrinkage_weights,
+    project_one_county_hp,
+    shrink_ccrs_toward_reference,
+    shrink_cwr_toward_reference,
+    shrink_structure_toward_parent,
 )
 from popfc.models.migration import build_net_migration_rates
 from popfc.models.mortality import survival_rates_from_life_table
@@ -413,6 +427,246 @@ fig.tight_layout()
 plt.show()
 """),
     md("""
+## 7. Towns: how good is an `estimated` town launch population?
+
+The Census Bureau publishes a total for every town every year, but no
+town age × sex detail. The town launch (`popfc.launch_towns`, Notebook
+09 §3) therefore estimates the split: it starts from the ACS 5-year
+structure, centered three years before the launch year, blends it toward
+the county's structure, ages it forward, and fits it to the published
+town totals and the county's published age × sex population.
+
+**The yardstick is the decennial census**, a full count of every town by
+age and sex (table P12; `scripts/build_decennial_subcounty_history.py`).
+An ACS sample cannot serve: two ACS samples of the same small town
+disagree with each other by more than any method's error.
+
+**Test A — Washington's 17 towns, the launch as built.** Pretend it is
+2020 and the latest ACS is 2015-2019 (centered 2017). Build the 2020
+launch the way Notebook 09 does, using only ACS vintages through
+2015-2019, and compare it with the 2020 Census. The controls are the
+census's own town totals and county age × sex, so the test isolates the
+one thing we estimate: each town's split.
+
+**Test B — every NY town, the blend strength.** For about 1,000 towns
+and both the 2010 and 2020 censuses, fit an ACS structure (same year,
+and three years stale) to the census totals with different blend
+strengths `K`, where the weight on the town's own ACS structure is
+`P / (P + K)`.
+
+The error measure is the same as in §4: the share of a town's
+population in the wrong sex × age cell.
+"""),
+    code("""
+CELL = ["geoid", "sex", "age_band_start"]
+CAP = (0.85, 1.20)        # Notebook 09's production CCR cap
+RATE_K = 2000.0           # Notebook 09's CCR / CWR shrinkage strength
+STRUCTURE_K = 8000.0      # Notebook 09's structure blend strength
+
+town_hist = pd.read_parquet(DATA_INTERIM / "town_agesex_history.parquet")
+census_towns = pd.read_parquet(DATA_INTERIM / "subcounty_decennial_agesex.parquet")
+print(f"ACS town history: {town_hist['geoid'].nunique():,} towns, centered "
+      f"{town_hist['vintage_midpoint_year'].min()}-{town_hist['vintage_midpoint_year'].max()}")
+print(f"decennial town age × sex: {census_towns['geoid'].nunique():,} towns, "
+      f"years {sorted(census_towns['year'].unique())}")
+
+
+def acs_structure(history, center_year):
+    d = history[history["vintage_midpoint_year"] == center_year][
+        ["geoid", "geography", "sex", "age_band_start", "age_band_end", "population"]].copy()
+    d["population"] = d["population"].astype(float)
+    return d
+
+
+def census_controls(truth, year):
+    town_totals = (truth.groupby("geoid", as_index=False)["population"].sum()
+                   .assign(year=year, source="census_decennial", vintage=f"dec{year}"))
+    county = truth.groupby(["sex", "age_band_start"], as_index=False)["population"].sum()
+    return town_totals, county
+
+
+def misplaced_pct(candidate, truth):
+    t = truth.set_index(CELL)["population"].astype(float)
+    c = candidate.set_index(CELL)["population"].astype(float)
+    err = (c - t).abs().groupby("geoid").sum() / 2
+    return err, t.groupby("geoid").sum()
+
+
+def model_step(history, base, center_year, county_geoid):
+    # One 5-year step of Notebook 09's town model, using only vintages through `center_year`.
+    known = history[history["vintage_midpoint_year"] <= center_year]
+    unblended = acs_structure(history, center_year)
+    weights = population_shrinkage_weights(unblended, k=RATE_K)
+    parent = aggregate_history_to_parent(known, parent_geoid=county_geoid, parent_geography="county")
+    ccr = shrink_ccrs_toward_reference(
+        cohort_change_ratios_multi_vintage(known, cap=CAP),
+        cohort_change_ratios_multi_vintage(parent, cap=CAP), town_weights=weights)
+    county_struct = unblended.groupby(["sex", "age_band_start", "age_band_end"],
+                                      as_index=False)["population"].sum()
+    county_struct["geoid"] = county_geoid; county_struct["geography"] = "county"
+    cwr = shrink_cwr_toward_reference(child_woman_ratios(unblended),
+                                      child_woman_ratios(county_struct), town_weights=weights)
+    nxt = pd.concat([
+        project_one_county_hp(base[base["geoid"] == g], ccr, cwr, base_year=center_year,
+                              end_year=center_year + 5, geoid=g)
+        for g in base["geoid"].unique()])
+    return nxt[nxt["year"] == center_year + 5]
+"""),
+    code("""
+# Test A — Washington's towns: ACS centered 2017 -> Census 2020.
+A_DETAIL, A_LAUNCH = 2017, 2020
+wash_hist = town_hist[town_hist["geoid"].str.startswith(WASHINGTON)]
+wash_truth = census_towns[census_towns["geoid"].str.startswith(WASHINGTON)
+                          & (census_towns["year"] == A_LAUNCH)]
+a_totals, a_county = census_controls(wash_truth, A_LAUNCH)
+a_kw = dict(detail_year=A_DETAIL, launch_year=A_LAUNCH, detail_source="census_acs5",
+            detail_vintage="acs5_2015_2019", parent_label="the county's 2020 Census population")
+
+raw_2017 = acs_structure(wash_hist, A_DETAIL)
+blend_2017 = shrink_structure_toward_parent(raw_2017, k=STRUCTURE_K)
+county_only = shrink_structure_toward_parent(raw_2017, k=1e12)
+
+def fit_a(base, aged):
+    projected = model_step(wash_hist, base, A_DETAIL, WASHINGTON) if aged else None
+    out = build_town_launch_population(base, a_totals, a_county, projected=projected,
+                                       age_forward=aged, **a_kw)
+    check_town_launch_foots(out, a_county)
+    return out
+
+candidates_a = {
+    "production: blended, aged 3 years": fit_a(blend_2017, True),
+    "blended, not aged": fit_a(blend_2017, False),
+    "town ACS only, aged 3 years": fit_a(raw_2017, True),
+    "town ACS only, not aged": fit_a(raw_2017, False),
+    "county structure only": fit_a(county_only, False),
+}
+# Reference: the ACS centered on the census year itself (2018-2022), no ageing needed.
+same_year = build_town_launch_population(
+    acs_structure(wash_hist, A_LAUNCH), a_totals, a_county,
+    **(a_kw | dict(detail_year=A_LAUNCH, detail_vintage="acs5_2018_2022")))
+candidates_a["reference: same-year ACS (2018-2022), town only"] = same_year
+
+town_names = wash_truth.drop_duplicates("geoid").set_index("geoid")["geography"].str.split(",").str[0]
+per_town_a = {}
+rows = []
+for name, cand in candidates_a.items():
+    err, tot = misplaced_pct(cand, wash_truth)
+    per_town_a[name] = 100 * err / tot
+    rows.append({"candidate": name, "all 17 towns": 100 * err.sum() / tot.sum(),
+                 "median town": (100 * err / tot).median(), "worst town": (100 * err / tot).max()})
+scores_a = pd.DataFrame(rows).set_index("candidate")
+print(f"Test A — share of population in the wrong sex × age cell, ACS centered {A_DETAIL} "
+      f"-> Census {A_LAUNCH}, Washington County towns (%):")
+print(scores_a.round(1).to_string())
+
+per_town_a = pd.DataFrame(per_town_a)
+per_town_a.insert(0, "town", town_names)
+per_town_a.insert(1, "census_2020", misplaced_pct(same_year, wash_truth)[1])
+n_aged_better = int((per_town_a["town ACS only, aged 3 years"]
+                     < per_town_a["town ACS only, not aged"]).sum())
+n_blend_better = int((per_town_a["production: blended, aged 3 years"]
+                      < per_town_a["town ACS only, aged 3 years"]).sum())
+print()
+print(f"ageing beats not ageing in {n_aged_better} of 17 towns; "
+      f"blending beats not blending in {n_blend_better} of 17 towns")
+print()
+print("By town (%), smallest first:")
+print(per_town_a.sort_values("census_2020")[
+    ["town", "census_2020", "production: blended, aged 3 years", "town ACS only, aged 3 years",
+     "town ACS only, not aged", "county structure only"]]
+      .rename(columns={"production: blended, aged 3 years": "production",
+                       "town ACS only, aged 3 years": "ACS aged",
+                       "town ACS only, not aged": "ACS not aged",
+                       "county structure only": "county only"})
+      .to_string(float_format=lambda x: f"{x:,.1f}"))
+"""),
+    code("""
+# Test B — every NY town outside New York City: blend strength K.
+NYC = {"36005", "36047", "36061", "36081", "36085"}
+K_GRID = (0.0, 2000.0, 4000.0, 8000.0, 16000.0, 1e12)
+K_LABEL = {0.0: "0 (town ACS only)", 1e12: "county structure only"}
+rows = []
+for detail_year, census_year in ((2010, 2010), (2020, 2020), (2007, 2010), (2017, 2020)):
+    acs = acs_structure(town_hist, detail_year)
+    truth_all = census_towns[census_towns["year"] == census_year]
+    for county, truth in truth_all.groupby(truth_all["geoid"].str[:5]):
+        if county in NYC:
+            continue
+        base = acs[acs["geoid"].str[:5] == county]
+        t_tot = truth.groupby("geoid")["population"].sum()
+        b_tot = base.groupby("geoid")["population"].sum()
+        ok = [g for g in t_tot.index if t_tot[g] > 0 and b_tot.get(g, 0) > 0]
+        if len(ok) < 2:
+            continue
+        truth, base = truth[truth["geoid"].isin(ok)], base[base["geoid"].isin(ok)]
+        t_totals, t_county = census_controls(truth, census_year)
+        for k in K_GRID:
+            cand = build_town_launch_population(
+                shrink_structure_toward_parent(base, k=k), t_totals, t_county,
+                detail_year=detail_year, launch_year=census_year, detail_source="census_acs5",
+                detail_vintage="acs5", parent_label="county", age_forward=False)
+            err, tot = misplaced_pct(cand, truth)
+            rows.append(pd.DataFrame({"test": f"ACS {detail_year} -> Census {census_year}",
+                                      "geoid": err.index, "k": k, "err": err.to_numpy(),
+                                      "pop": tot.reindex(err.index).to_numpy()}))
+state_b = pd.concat(rows, ignore_index=True)
+state_b["K"] = state_b["k"].map(lambda k: K_LABEL.get(k, f"{k:,.0f}"))
+k_order = [K_LABEL.get(k, f"{k:,.0f}") for k in K_GRID]
+
+def pooled(d):
+    g = d.groupby("K")
+    return (100 * g["err"].sum() / g["pop"].sum()).reindex(k_order)
+
+by_test = pd.concat({t: pooled(d) for t, d in state_b.groupby("test")}, axis=1)
+small = state_b[state_b["pop"] < 15000]
+by_test["towns under 15,000, all tests"] = pooled(small)
+print(f"Test B — {state_b['geoid'].nunique():,} NY towns. Share in the wrong sex × age cell (%), "
+      "by blend strength K:")
+print(by_test.round(2).to_string())
+
+state_b["size"] = pd.cut(state_b["pop"], [0, 1000, 2500, 5000, 10000, 50000, 1e9],
+                         labels=["under 1,000", "1,000-2,500", "2,500-5,000", "5,000-10,000",
+                                 "10,000-50,000", "50,000+"])
+by_size = pd.concat({sz: pooled(d) for sz, d in state_b.groupby("size", observed=True)}, axis=1)
+print()
+print("By town size, all four tests pooled (%):")
+print(by_size.round(1).to_string())
+"""),
+    code("""
+# Diagnostics for the town launch audit.
+fig, axes = plt.subplots(1, 3, figsize=(19, 5.2))
+order = scores_a["all 17 towns"].sort_values(ascending=False)
+colors = ["C0" if n.startswith("production") else "C7" for n in order.index]
+axes[0].barh([n.replace(": ", ":\\n") for n in order.index], order.to_numpy(), color=colors)
+axes[0].set_xlabel("% of population in the wrong sex × age cell")
+axes[0].set_title(f"Test A — Washington towns, Census {A_LAUNCH}")
+axes[0].grid(True, alpha=0.3, axis="x")
+
+pt = per_town_a.sort_values("census_2020")
+x = np.arange(len(pt))
+axes[1].scatter(x, pt["town ACS only, aged 3 years"], color="C7", s=28, label="town ACS only, aged")
+axes[1].scatter(x, pt["county structure only"], color="C1", s=28, marker="x", label="county structure only")
+axes[1].scatter(x, pt["production: blended, aged 3 years"], color="C0", s=42, label="production")
+axes[1].set_xticks(x)
+axes[1].set_xticklabels(pt["town"].str.replace(" town", ""), rotation=60, ha="right", fontsize=8)
+axes[1].set_ylabel("% in the wrong cell")
+axes[1].set_title("Test A by town (smallest to largest)")
+axes[1].legend(fontsize=8); axes[1].grid(True, alpha=0.3)
+
+for col in by_size.columns:
+    axes[2].plot(range(len(k_order)), by_size[col].to_numpy(), marker="o", label=str(col))
+axes[2].set_xticks(range(len(k_order)))
+axes[2].set_xticklabels([k.replace(" (", "\\n(").replace("county structure", "county\\nstructure")
+                         for k in k_order], fontsize=8)
+axes[2].axvline(k_order.index("8,000"), color="black", linewidth=0.6, linestyle=":")
+axes[2].set_xlabel("blend strength K (dotted line = production)")
+axes[2].set_ylabel("% in the wrong cell")
+axes[2].set_title("Test B — NY towns by size, 2010 and 2020 censuses")
+axes[2].legend(fontsize=8, title="town population"); axes[2].grid(True, alpha=0.3)
+fig.tight_layout()
+plt.show()
+"""),
+    md("""
 ## What we learned
 
 - **Ageing forward beats not ageing.** Scaling last year's structure to
@@ -443,6 +697,22 @@ plt.show()
 - **Components: the domestic / international split is weak.** No method
   here predicts county international migration; errors are as large as
   the values. The builder says so in each filled row's `notes`.
+- **Towns: the launch is right in total and approximate in its split.**
+  Each town's launch total is published. Against the 2020 Census the
+  production method put about 7% of Washington's town population in the
+  wrong sex × age cell.
+- **Towns: ageing forward helps, and blending helps more.** A small
+  town's ACS age detail is mostly sampling noise: even an ACS centered
+  on the census year is further from the census than the county's
+  structure alone. Blending the town's structure toward the county's
+  cuts the error by about a third, in Washington and across about 1,000
+  NY towns, at both censuses. The gain is largest for towns under
+  10,000 and vanishes for large ones.
+- **Towns: prison towns are the exception.** Blending makes Fort Ann
+  worse, because its real structure (two state prisons in 2020) is far
+  from the county's. A town dominated by group quarters needs its own
+  treatment; the launch flags such towns in `notes` when the published
+  total departs sharply from the model.
 - **So what.** An `estimated` launch population is usable for the three
   months each spring before the detail arrives, and the forecast should
   be rerun when the detail lands. The same holds for the `observed`
@@ -465,6 +735,14 @@ assert (net.loc["carried forward"] < net.loc["no footing"]).all(), "footing to t
 assert net.loc["carried forward", "mean of hold-outs"] < 15
 assert table.loc[("births", "carried forward"), "mean of hold-outs"] < 5
 assert table.loc[("deaths", "carried forward"), "mean of hold-outs"] < 5
+prod = "production: blended, aged 3 years"
+assert scores_a.loc[prod, "all 17 towns"] < scores_a.loc["town ACS only, aged 3 years", "all 17 towns"]
+assert (scores_a.loc["town ACS only, aged 3 years", "all 17 towns"]
+        < scores_a.loc["town ACS only, not aged", "all 17 towns"])
+assert scores_a.loc[prod, "all 17 towns"] < 10
+tests_b = [c for c in by_test.columns if c.startswith("ACS")]
+assert (by_test.loc["8,000", tests_b] < by_test.loc["0 (town ACS only)", tests_b]).all()
+assert (by_test.loc["8,000", tests_b] < by_test.loc["county structure only", tests_b]).all()
 print("OK — all assertions pass.")
 """),
 ]

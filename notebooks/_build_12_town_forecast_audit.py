@@ -65,6 +65,12 @@ methodology change (e.g., wider CCR window, different cohort scheme).
 > original wording was wrong — see the correction in §7). The figures
 > in the cells below are preserved as the v2-era "before" snapshot;
 > the v2→v3 before/after lives in Notebook 09 §4b and the changelog.
+>
+> **Update 2026-11-30.** The town forecast now launches from the latest
+> published town totals (2025) and runs to 2050. This notebook reads
+> the forecast's first and last years from the file, so its tables use
+> the current launch and end years; the narrative text still describes
+> the v2-era findings and their 2022 → 2047 figures.
 """),
     # ---------------------------------------------------------------
     code("""
@@ -91,6 +97,8 @@ tf = pd.read_parquet(DATA_INTERIM / "town_forecasts.parquet")
 print(f"town forecasts: {len(tf):,} rows, {tf['geoid'].nunique()} MCDs, "
       f"years {tf['year'].min()}-{tf['year'].max()}, "
       f"scenarios={sorted(tf['scenario'].unique())}")
+FC_BASE_YEAR = int(tf["year"].min())
+FC_END_YEAR = int(tf["year"].max())
 
 # Aggregate to per-town per-year per-scenario totals.
 tf_totals = (
@@ -166,14 +174,14 @@ hist_pair["hist_annual_pct"] = hist_pair.apply(
 )
 
 # Forecast anchors: 2022 base → 2047 end, baseline.
-fc_base = tf_totals[(tf_totals["scenario"] == "baseline") & (tf_totals["year"] == 2022)]
-fc_end  = tf_totals[(tf_totals["scenario"] == "baseline") & (tf_totals["year"] == 2047)]
+fc_base = tf_totals[(tf_totals["scenario"] == "baseline") & (tf_totals["year"] == FC_BASE_YEAR)]
+fc_end  = tf_totals[(tf_totals["scenario"] == "baseline") & (tf_totals["year"] == FC_END_YEAR)]
 fc_pair = (fc_base[["geoid", "geography", "population"]]
-           .rename(columns={"population": "pop_2022"})
-           .merge(fc_end[["geoid", "population"]].rename(columns={"population": "pop_2047"}),
+           .rename(columns={"population": "pop_base"})
+           .merge(fc_end[["geoid", "population"]].rename(columns={"population": "pop_end"}),
                   on="geoid"))
 fc_pair["fc_annual_pct"] = fc_pair.apply(
-    lambda r: _annual_pct(float(r["pop_2022"]), float(r["pop_2047"]), 25),
+    lambda r: _annual_pct(float(r["pop_base"]), float(r["pop_end"]), FC_END_YEAR - FC_BASE_YEAR),
     axis=1,
 )
 
@@ -182,7 +190,7 @@ combined["divergence"] = combined["fc_annual_pct"] - combined["hist_annual_pct"]
 combined = combined.sort_values("divergence")
 print("Annualized % per year — observed history vs forecast (baseline):")
 disp = combined[["geography", "pop_early", "pop_late", "hist_annual_pct",
-                 "pop_2022", "pop_2047", "fc_annual_pct", "divergence"]]
+                 "pop_base", "pop_end", "fc_annual_pct", "divergence"]]
 print(disp.to_string(index=False, float_format=lambda x: f'{x:+.2f}'))
 """),
     code("""
@@ -191,7 +199,7 @@ y = np.arange(len(combined))
 ax.barh(y - 0.18, combined["hist_annual_pct"].astype(float),
         height=0.36, color="C0", alpha=0.85, label="observed 2007→2022 (annual %)")
 ax.barh(y + 0.18, combined["fc_annual_pct"].astype(float),
-        height=0.36, color="C3", alpha=0.85, label="forecast 2022→2047 (annual %)")
+        height=0.36, color="C3", alpha=0.85, label=f"forecast {FC_BASE_YEAR}→{FC_END_YEAR} (annual %)")
 ax.axvline(0, color="black", linewidth=0.6)
 ax.set_yticks(y)
 ax.set_yticklabels(combined["geography"].tolist())
@@ -221,25 +229,29 @@ larger gaps indicate ACS sampling noise or PEP-revision lag.
 """),
     code("""
 fc_base_pop = (
-    tf_totals[(tf_totals["scenario"] == "baseline") & (tf_totals["year"] == 2022)]
-    .rename(columns={"population": "engine_2022"})
-    [["geoid", "geography", "engine_2022"]]
+    tf_totals[(tf_totals["scenario"] == "baseline") & (tf_totals["year"] == FC_BASE_YEAR)]
+    .rename(columns={"population": "engine_base"})
+    [["geoid", "geography", "engine_base"]]
 )
-pep_2022 = hist_wash[(hist_wash["year"] == 2022) & (hist_wash["source"] == "census_pep")]
-pep_2022 = pep_2022[["geoid", "population"]].rename(columns={"population": "pep_2022"})
+pep = hist_wash[hist_wash["source"] == "census_pep"]
+pep_base = (pep[pep["year"] == FC_BASE_YEAR][["geoid", "population"]]
+            .rename(columns={"population": "pep_base"}))
+pep_2022 = pep[pep["year"] == 2022][["geoid", "population"]].rename(columns={"population": "pep_2022"})
 acs_2022 = hist_wash[(hist_wash["year"] == 2022) & (hist_wash["source"] == "census_acs5")]
 acs_2022 = acs_2022[["geoid", "population"]].rename(columns={"population": "acs_2022"})
 
-fit = fc_base_pop.merge(pep_2022, on="geoid").merge(acs_2022, on="geoid", how="left")
-fit["engine_vs_pep_pct"] = 100*(fit["engine_2022"].astype(float)/fit["pep_2022"].astype(float) - 1)
+fit = (fc_base_pop.merge(pep_base, on="geoid").merge(pep_2022, on="geoid")
+       .merge(acs_2022, on="geoid", how="left"))
+fit["engine_vs_pep_pct"] = 100*(fit["engine_base"].astype(float)/fit["pep_base"].astype(float) - 1)
 fit["acs_vs_pep_pct"] = 100*(fit["acs_2022"].astype(float)/fit["pep_2022"].astype(float) - 1)
-print("Base-year (2022) alignment:")
+print(f"Launch-year ({FC_BASE_YEAR}) engine total vs PEP, and ACS 2022 midpoint vs PEP 2022:")
 print(fit.sort_values("engine_vs_pep_pct").to_string(
     index=False, float_format=lambda x: f'{x:+.1f}'))
 """),
     md("""
-**Reading the fit table.** ``engine_vs_pep_pct`` is the engine's 2022
-base (post-IPF) relative to PEP. ``acs_vs_pep_pct`` is the ACS 2022
+**Reading the fit table.** ``engine_vs_pep_pct`` is the engine's
+launch-year total relative to PEP for the same year (zero since the
+2025 launch: the launch is fitted to the published totals). ``acs_vs_pep_pct`` is the ACS 2022
 midpoint (the engine's input *before* IPF) relative to PEP. The IPF
 constraint should narrow the gap between engine-base and PEP since
 the column-marginal target is the PEP-derived county forecast — but
@@ -320,7 +332,7 @@ for scen, color in [("low", "C3"), ("baseline", "black"), ("high", "C1")]:
     s = wh_fc[wh_fc["scenario"] == scen].sort_values("year")
     ax.plot(s["year"], s["population"].astype(float),
             marker="^", color=color, linewidth=1.5, label=f"engine: {scen}")
-ax.axvline(2022, color="grey", linewidth=0.6, linestyle=":")
+ax.axvline(FC_BASE_YEAR, color="grey", linewidth=0.6, linestyle=":")
 ax.set_xlabel("year")
 ax.set_ylabel("Whitehall town population")
 ax.set_title("Whitehall — historical + Hamilton-Perry forecast across scenarios")
@@ -331,18 +343,18 @@ plt.show()
 """),
     code("""
 # Look at age structure: what does the 2022 base look like vs other towns?
-wh_2022 = tf[(tf["geoid"] == WHITEHALL) & (tf["year"] == 2022)
+wh_2022 = tf[(tf["geoid"] == WHITEHALL) & (tf["year"] == FC_BASE_YEAR)
              & (tf["scenario"] == "baseline")].copy()
-print("Whitehall 2022 base-year age pyramid:")
+print(f"Whitehall {FC_BASE_YEAR} launch-year age pyramid:")
 piv = wh_2022.pivot_table(index="age_band_start", columns="sex", values="population", aggfunc="sum")
 print(piv.round(0).to_string())
 print(f"\\nTotal: {wh_2022['population'].sum():,.0f}")
 print(f"Share aged 20-34: {wh_2022[wh_2022['age_band_start'].between(20, 30)]['population'].sum() / wh_2022['population'].sum():.3f}")
 # Compare to county
 county_2022_share_2034 = cf_wash[
-    (cf_wash["year"]==2022) & (cf_wash["scenario"]=="baseline")
+    (cf_wash["year"]==FC_BASE_YEAR) & (cf_wash["scenario"]=="baseline")
     & (cf_wash["age"].between(20, 34))
-]["population"].sum() / cf_wash[(cf_wash["year"]==2022) & (cf_wash["scenario"]=="baseline")]["population"].sum()
+]["population"].sum() / cf_wash[(cf_wash["year"]==FC_BASE_YEAR) & (cf_wash["scenario"]=="baseline")]["population"].sum()
 print(f"County share aged 20-34: {county_2022_share_2034:.3f}")
 """),
     md("""
@@ -436,14 +448,14 @@ print(town_cv.to_string(index=False, float_format=lambda x: f'{x:.3f}'))
 ranked = combined.merge(town_cv, on=["geoid", "geography"], how="left")
 ranked = ranked.sort_values("median_ccr_cv", ascending=False)
 print("Forecast divergence (forecast − historical annual %) vs CCR noise (CV):")
-disp = ranked[["geography", "pop_2022", "hist_annual_pct", "fc_annual_pct",
+disp = ranked[["geography", "pop_base", "hist_annual_pct", "fc_annual_pct",
                "divergence", "median_ccr_cv"]]
 print(disp.to_string(index=False, float_format=lambda x: f'{x:+.3f}'))
 
 fig, ax = plt.subplots(figsize=(9, 5))
 x = ranked["median_ccr_cv"].astype(float)
 y = ranked["divergence"].astype(float)
-ax.scatter(x, y, s=ranked["pop_2022"].astype(float) / 20.0,
+ax.scatter(x, y, s=ranked["pop_base"].astype(float) / 20.0,
            color="C0", alpha=0.7, edgecolor="black", linewidth=0.4)
 for _, row in ranked.iterrows():
     ax.annotate(row["geography"].replace(" town", ""),
@@ -494,13 +506,13 @@ if not biggest_pos_div.empty:
     r = biggest_pos_div.iloc[0]
     print(f"Largest upward divergence: {r['geography']}")
     print(f"  Observed 2007→2022 annual %: {r['hist_annual_pct']:+.2f}/yr")
-    print(f"  Forecast 2022→2047 annual %: {r['fc_annual_pct']:+.2f}/yr")
+    print(f"  Forecast {FC_BASE_YEAR}→{FC_END_YEAR} annual %: {r['fc_annual_pct']:+.2f}/yr")
     print(f"  CCR median CV: {r['median_ccr_cv']:.3f}\\n")
 if not biggest_neg_div.empty:
     r = biggest_neg_div.iloc[0]
     print(f"Largest downward divergence: {r['geography']}")
     print(f"  Observed 2007→2022 annual %: {r['hist_annual_pct']:+.2f}/yr")
-    print(f"  Forecast 2022→2047 annual %: {r['fc_annual_pct']:+.2f}/yr")
+    print(f"  Forecast {FC_BASE_YEAR}→{FC_END_YEAR} annual %: {r['fc_annual_pct']:+.2f}/yr")
     print(f"  CCR median CV: {r['median_ccr_cv']:.3f}\\n")
 
 print(f"Towns with median CCR CV > {HIGH_CV_THRESH:.2f} (high input noise): {n_unstable} of {len(ranked)}")
@@ -509,7 +521,7 @@ print(f"  noise everywhere. CV > {HIGH_CV_THRESH:.2f} is where the noise becomes
 print(f"  large relative to the central CCR signal.")
 print(f"  Top 3 noisiest:")
 for _, r in highest_cv.iterrows():
-    print(f"    {r['geography']:>20s}: CV={r['median_ccr_cv']:.3f}, pop_2022={int(r['pop_2022']):,}")
+    print(f"    {r['geography']:>20s}: CV={r['median_ccr_cv']:.3f}, pop_base={int(r['pop_base']):,}")
 """),
     md("""
 ## Conclusions

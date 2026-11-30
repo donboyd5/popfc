@@ -147,6 +147,24 @@ def aggregate_b01001_to_5yr_bands(acs_long: pd.DataFrame) -> pd.DataFrame:
     ).reset_index(drop=True)
 
 
+def single_year_to_five_year_bands(pop: pd.DataFrame) -> pd.DataFrame:
+    """Sum single-year-of-age population into the standard 5-year bands.
+
+    `pop` needs `sex`, `age`, `population`; any other columns (for example
+    `geoid`, `year`, `scenario`) are kept as grouping keys. Ages 85 and
+    over go to the open band. Returns those keys plus `age_band_start`,
+    `age_band_end`, `population`.
+    """
+    df = pop.copy()
+    df["age_band_start"] = (df["age"].astype(int) // 5 * 5).clip(upper=OPEN_BAND[0])
+    df["age_band_end"] = np.where(
+        df["age_band_start"] == OPEN_BAND[0], OPEN_BAND[1], df["age_band_start"] + 4
+    )
+    df["population"] = df["population"].astype(float)
+    keys = [c for c in df.columns if c not in ("age", "population", "age_top_coded")]
+    return df.groupby(keys, as_index=False, dropna=False)["population"].sum()
+
+
 # ---------------------------------------------------------------------------
 # Cohort change ratios + CWR
 # ---------------------------------------------------------------------------
@@ -624,6 +642,40 @@ def population_shrinkage_weights(
     """
     totals = pop_base.groupby(geoid_col)[population_col].sum().astype(float)
     return totals / (totals + k)
+
+
+def shrink_structure_toward_parent(
+    pop: pd.DataFrame,
+    *,
+    k: float,
+    geoid_col: str = "geoid",
+    population_col: str = "population",
+) -> pd.DataFrame:
+    """Blend each geography's age × sex shares with the shares of all of them combined.
+
+    ACS age × sex counts for a small town are a small sample: against the
+    2010 and 2020 censuses, a town's own ACS structure is further from the
+    truth than a blend of it with its county's structure. For each cell:
+
+        share_blended = w · share_town + (1 − w) · share_parent,  w = P / (P + k)
+
+    where P is the geography's total and the parent is the sum of every
+    geography in `pop`. Each geography keeps its own total.
+
+    Returns a copy of `pop` with `population` replaced, plus
+    `structure_weight` (w) and `population_unblended`.
+    """
+    out = pop.copy()
+    own = out[population_col].astype(float)
+    total = own.groupby(out[geoid_col]).transform("sum")
+    parent_share = (
+        own.groupby([out["sex"], out["age_band_start"]]).transform("sum") / own.sum()
+    )
+    weight = total / (total + k)
+    out["structure_weight"] = weight
+    out["population_unblended"] = own
+    out[population_col] = weight * own + (1.0 - weight) * total * parent_share
+    return out
 
 
 def shrink_ccrs_toward_reference(

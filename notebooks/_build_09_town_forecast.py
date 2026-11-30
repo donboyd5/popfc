@@ -19,56 +19,65 @@ def code(s: str) -> nbf.NotebookNode:
 
 CELLS = [
     md("""
-# 09 — Town Forecast (Phase 4 deliverable)
+# 09 — Town Forecast
 
-**Goal.** Project each of Washington County's 17 towns (MCDs) forward
-to 2047 via Hamilton-Perry, then constrain town totals to the county
-forecast from Notebook 08 — for each of the three scenarios (low,
-baseline, high).
+**Goal.** Project each of Washington County's 17 towns (MCDs) forward 25
+years from the county's launch year via Hamilton-Perry, constrained to
+the county forecast from Notebook 08 for each of the three scenarios
+(low, baseline, high).
 
-## Method: Hamilton-Perry, v3 production
+## The launch rule
 
-The production method has evolved through three versions; v3 (this
-notebook's default) incorporates the Notebook-12 audit follow-ups:
+Towns launch from the **same year as the county: the latest year with a
+published total** (2025 under Vintage 2025). The Census Bureau publishes
+a total for every town every year but no town age × sex detail; the only
+detail is the ACS 5-year file, centered on 2022. So the launch
+population is an estimate built to agree with everything that is
+published (§3): each town sums to its published launch-year total, and
+the 17 towns sum to the county's published launch-year population in
+every sex × age band.
 
-1. **Base population** = ACS 2020-2024 5-year pyramid, **rescaled so
-   each town total matches PEP sub-est 2022** (§1b). Fixes small-town
-   ACS/PEP base-level disagreements (Hampton was +33%, Hartford -13%).
+## Method: Hamilton-Perry, v4
+
+1. **Base structure** = ACS 2020-2024 5-year pyramid (centered 2022),
+   rescaled so each town total matches the Census Bureau's 2022 town
+   estimate (§1b), then **blended toward the county structure** with
+   weight `w = P / (P + 8000)` (§1c). Against the 2010 and 2020
+   censuses a small town's ACS age detail is mostly sampling noise;
+   the blend cuts the error by about a third (Notebook 13 §7).
 2. **Cohort change ratios** (CCRs) averaged across **10 5-year ACS
-   vintage pairs** (Batch 6), then **shrunk toward the county-aggregate
-   CCR** with weight `w = P / (P + 2000)` (§2b). Small towns lean on
-   the stable county signal; large towns keep their own.
-3. **Child-woman ratios** (CWRs) at 2022, likewise **shrunk toward the
-   county CWR** — the CWR is the births engine and the noisiest
-   town-level input (Whitehall's was ~0.42 vs the county's ~0.24).
-4. **Project** each town in 5-year steps 2022 → 2047.
-5. **IPF column constraint**: at each forecast year, scale towns per
+   vintage pairs**, then **shrunk toward the county-aggregate CCR**
+   with weight `w = P / (P + 2000)` (§2b).
+3. **Child-woman ratios** (CWRs), likewise shrunk toward the county CWR.
+4. **Launch population** (§3): move the 2022 structure three fifths of
+   the way to the model's 2027 projection, then fit it to the published
+   2025 town totals and the county's 2025 age × sex population. Every
+   value is labeled `estimated` and carries its provenance.
+5. **Project** each town in 5-year steps from the launch year.
+6. **IPF column constraint**: at each forecast year, scale towns per
    (sex, age band) so the cross-town sum matches the Notebook-08 county
-   forecast pyramid for that scenario. Preserves within-town age
-   structure; matches the county marginals exactly.
+   forecast pyramid for that scenario.
 
-§4b shows the v2 → v3 before/after. The v1 single-vintage + pro-rata
-method and the legacy CCR-cap are retained later as sensitivity checks.
+§4b shows what the input refinements change. §5c shows the sensitivity
+to the CCR cap.
 
 ## Why Hamilton-Perry vs full cohort-component?
 
-For small areas (Washington's smallest town is Putnam at 540 people),
+For small areas (Washington's smallest town has about 540 people),
 single-year age-specific fertility/mortality/migration rates from
 county-level data are extremely noisy when applied. Hamilton-Perry
 sidesteps that by using empirical cohort change ratios that bake in
 everything — births, deaths, AND migration. The constraint to the
 county forecast ensures consistency.
 
-Move to a town-level cohort-component model later if specific
-analytical questions (e.g., "decompose Putnam's growth into
-natural-increase vs migration") require the components separately.
-
 ## Output
 
-`data_interim/town_forecasts.parquet` — one row per
-(geoid, year, sex, age_band, scenario). Years are the town projection
-steps (2022, 2027, 2032, 2037, 2042, 2047). Pre- and post-constraint
-populations are both included via a `constraint_applied` boolean column.
+- `data_interim/town_forecasts.parquet` — one row per (geoid, year,
+  sex, age_band, scenario). Years are the launch year and every fifth
+  year after it (2025, 2030, ..., 2050).
+- `data_interim/town_launch_population.parquet` — launch-year age × sex
+  population per town, with per-row provenance.
+- `data_interim/town_launch_summary.parquet` — one row per town.
 """),
     # ---------------------------------------------------------------
     code("""
@@ -78,8 +87,14 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from popfc.constrain.prorata import apply_prorata_constraint
+from popfc.constrain.ipf import apply_ipf_constraint
 from popfc.data.acs import GEO_COUNTY_SUBDIVISION, load_acs5_group
+from popfc.launch import latest_published_total_year
+from popfc.launch_towns import (
+    build_town_launch_population,
+    check_town_launch_foots,
+    town_launch_summary,
+)
 from popfc.models.hamilton_perry import (
     HP_PROJECTION_COLUMNS,
     aggregate_b01001_to_5yr_bands,
@@ -91,6 +106,8 @@ from popfc.models.hamilton_perry import (
     rescale_base_to_target,
     shrink_ccrs_toward_reference,
     shrink_cwr_toward_reference,
+    shrink_structure_toward_parent,
+    single_year_to_five_year_bands,
 )
 from popfc.paths import DATA_INTERIM, FULL_FIPS
 
@@ -98,10 +115,13 @@ pd.set_option("display.width", 160)
 pd.set_option("display.max_columns", 40)
 
 WASHINGTON = FULL_FIPS
-BASE_YEAR_TOWN = 2022     # ACS 2020-2024 midpoint
-END_YEAR_TOWN = 2047
-PRIOR_VINTAGE_YEAR = 2019  # ACS 2015-2019 → midpoint 2017 (5 yrs before 2022)
-LATEST_VINTAGE_YEAR = 2024 # ACS 2020-2024 → midpoint 2022
+LATEST_VINTAGE_YEAR = 2024                    # ACS 2020-2024
+PRIOR_VINTAGE_YEAR = LATEST_VINTAGE_YEAR - 5  # ACS 2015-2019
+DETAIL_YEAR_TOWN = LATEST_VINTAGE_YEAR - 2    # center of the latest ACS: 2022
+ACS_VINTAGE_LABEL = f"acs5_{LATEST_VINTAGE_YEAR - 4}_{LATEST_VINTAGE_YEAR}"
+STEP_YEARS = 5
+HORIZON_YEARS = 25
+# LAUNCH_YEAR_TOWN and END_YEAR_TOWN are set in §3 from the published totals.
 
 SCENARIOS = ("baseline", "low", "high")
 
@@ -126,6 +146,12 @@ CCR_CAP_LEGACY = (0.5, 2.0)
 # its own CCR and the county reference; smaller towns lean county, larger
 # towns lean local.
 SHRINK_K = 2000.0
+
+# Base-structure shrinkage strength (§1c), same form: w = P / (P + K).
+# K = 8000 scored best against the 2010 and 2020 censuses across about
+# 1,000 NY towns (Notebook 13 §7). Set to 0 to use each town's ACS
+# structure unblended.
+STRUCTURE_SHRINK_K = 8000.0
 """),
     # ---------------------------------------------------------------
     md("""
@@ -165,7 +191,7 @@ totals_compare["pct_change"] = 100 * (
 names = pop_latest[["geoid", "geography"]].drop_duplicates().set_index("geoid")
 totals_compare = totals_compare.join(names)
 totals_compare["town"] = totals_compare["geography"].str.split(",").str[0]
-print("Town population change, ACS 2017 → ACS 2022 (midpoints):")
+print(f"Town population change, ACS {PRIOR_VINTAGE_YEAR-2} → ACS {LATEST_VINTAGE_YEAR-2} (midpoints):")
 print(totals_compare[["town", f"y{PRIOR_VINTAGE_YEAR-2}", f"y{LATEST_VINTAGE_YEAR-2}", "pct_change"]]
       .sort_values("pct_change")
       .to_string(index=False, float_format=lambda x: f"{x:.1f}"))
@@ -186,7 +212,7 @@ small-area total; ACS is a 5-year sample with wide small-area MOE.
     code("""
 town_hist = pd.read_parquet(DATA_INTERIM / "town_total_pop_history.parquet")
 pep_base = town_hist[
-    (town_hist["year"] == BASE_YEAR_TOWN)
+    (town_hist["year"] == DETAIL_YEAR_TOWN)
     & (town_hist["source"] == "census_pep")
 ][["geoid", "population"]].copy()
 
@@ -205,6 +231,45 @@ print(rf[["town", "acs_total", "pep_total", "rescale_factor"]]
 print()
 n_big = (rf["rescale_factor"].sub(1).abs() > 0.10).sum()
 print(f"{n_big} of {len(rf)} towns had |rescale − 1| > 10% (base-year disagreement).")
+"""),
+    # ---------------------------------------------------------------
+    md("""
+## 1c. Blend each town's age structure toward the county's (v4)
+
+A town's ACS age × sex counts come from a small sample. Tested against
+the 2010 and 2020 censuses (Notebook 13 §7), a small town's own ACS
+structure is further from the full count than a blend of it with its
+county's structure. We blend the shares, keeping each town's total:
+
+> `share = w · share_town + (1 − w) · share_county`,  `w = P / (P + K)`
+
+with `K = STRUCTURE_SHRINK_K` (8,000). Kingsbury (about 12,800 people)
+keeps about 60% of its own structure; a town of 1,000 keeps about 11%.
+The county structure here is the sum of the 17 towns' ACS pyramids; §3
+then fits the result to the county's published age × sex population.
+"""),
+    code("""
+if STRUCTURE_SHRINK_K > 0:
+    base_structure = shrink_structure_toward_parent(pop_latest_v3, k=STRUCTURE_SHRINK_K)
+else:
+    base_structure = pop_latest_v3.assign(structure_weight=1.0,
+                                          population_unblended=pop_latest_v3["population"])
+
+sw_tbl = (base_structure.groupby("geoid")
+          .agg(total=("population", "sum"), own_weight=("structure_weight", "first"),
+               moved=("population_unblended", lambda x: 0.0))
+          .join(names))
+moved = (base_structure.assign(d=(base_structure["population"]
+                                   - base_structure["population_unblended"]).abs())
+         .groupby("geoid")["d"].sum() / 2)
+sw_tbl["moved_pct"] = 100 * moved / sw_tbl["total"]
+sw_tbl["town"] = sw_tbl["geography"].str.split(",").str[0]
+print(f"Structure blend (K = {STRUCTURE_SHRINK_K:,.0f}): weight on the town's own ACS structure, and")
+print("the share of the town's population the blend moves between sex × age cells:")
+print(sw_tbl.sort_values("total")[["town", "total", "own_weight", "moved_pct"]]
+      .to_string(index=False, float_format=lambda x: f"{x:,.2f}"))
+assert np.allclose(base_structure.groupby("geoid")["population"].sum(),
+                   pop_latest_v3.groupby("geoid")["population"].sum())
 """),
     # ---------------------------------------------------------------
     md("""
@@ -334,43 +399,170 @@ print(move.sort_values("mean_abs_ccr_shift", ascending=False)
 """),
     # ---------------------------------------------------------------
     md("""
-## 3. Project each town to 2047 (unconstrained)
+## 3. Launch population — latest published totals, with provenance
 
-We project the **v3 production** path (multi-vintage CCRs *and* CWR
-shrunk toward the county reference + PEP-rescaled base) and also the
-**v2** path (multi-vintage CCRs, raw CWR, raw ACS base — the prior
-production) so §4b can show what the audit follow-ups changed.
+`LAUNCH_YEAR_TOWN` is the latest year with a published total for every
+town, and it must equal the county forecast's launch year. For that year
+we have, from the Census Bureau, each town's total and the county's
+age × sex population. We do not have town age × sex detail. So:
+
+1. Run the town model one step from the ACS center year (2022 → 2027).
+2. Move the 2022 structure toward the 2027 projection by the share of
+   the step that has elapsed at the launch year (3 of 5 years for 2025).
+3. Fit the result to both sets of published numbers at once (iterative
+   proportional fitting): each town sums to its published total, and the
+   towns sum to the county's population in every sex × age band.
+
+`launch_and_project` does this and then projects on from the launch year
+in 5-year steps. We run it for the **production** inputs (blended
+structure, shrunk CCRs and CWR) and for the **unrefined** inputs (raw
+ACS structure, unshrunk CCRs and CWR) so §4b can show what the
+refinements change.
 """),
     code("""
-def _hp_project_all(ccr_frame: pd.DataFrame, cwr_frame: pd.DataFrame,
-                    base_pop: pd.DataFrame, label: str) -> pd.DataFrame:
+county_forecasts = pd.read_parquet(DATA_INTERIM / "county_forecasts.parquet")
+county_launch = pd.read_parquet(DATA_INTERIM / "launch_population.parquet")
+county_launch = county_launch[county_launch["geoid"] == WASHINGTON]
+pep_towns = town_hist[(town_hist["source"] == "census_pep")
+                      & town_hist["geoid"].isin(names.index)]
+
+LAUNCH_YEAR_TOWN = latest_published_total_year(pep_towns)
+assert LAUNCH_YEAR_TOWN == int(county_forecasts["year"].min()) == int(county_launch["year"].iloc[0]), (
+    "town totals and the county forecast disagree on the launch year; rerun Notebook 08"
+)
+END_YEAR_TOWN = LAUNCH_YEAR_TOWN + HORIZON_YEARS
+assert END_YEAR_TOWN <= int(county_forecasts["year"].max())
+print(f"town launch year: {LAUNCH_YEAR_TOWN} (latest published town totals); "
+      f"ACS structure centered on {DETAIL_YEAR_TOWN}; forecast to {END_YEAR_TOWN}")
+
+parent_agesex = single_year_to_five_year_bands(county_launch[["sex", "age", "population"]])
+PARENT_LABEL = (
+    f"Washington County's {county_launch['value_status'].iloc[0]} {LAUNCH_YEAR_TOWN} "
+    f"age × sex population ({county_launch['source'].iloc[0]} {county_launch['vintage'].iloc[0]})"
+)
+print("county control:", PARENT_LABEL, f"— total {parent_agesex['population'].sum():,.0f}")
+
+
+def _hp_project_all(ccr_frame, cwr_frame, base_pop, base_year, end_year, label):
     proj_list = []
     for geoid, name in names["geography"].items():
         town_pop = base_pop[base_pop["geoid"] == geoid]
-        if town_pop.empty:
-            continue
-        try:
-            sub = project_one_county_hp(
-                town_pop, ccr_frame, cwr_frame,
-                base_year=BASE_YEAR_TOWN, end_year=END_YEAR_TOWN,
-                geoid=geoid, geography=name.split(",")[0],
-                scenario="unconstrained",
-                projection_vintage=label,
-            )
-            proj_list.append(sub)
-        except ValueError as e:
-            print(f"WARN: {name}: {e}")
+        proj_list.append(project_one_county_hp(
+            town_pop, ccr_frame, cwr_frame,
+            base_year=base_year, end_year=end_year,
+            geoid=geoid, geography=name.split(",")[0],
+            scenario="unconstrained", projection_vintage=label,
+        ))
     return pd.concat(proj_list, ignore_index=True)
 
 
-# v3 production: shrunk CCRs + shrunk CWR + PEP-rescaled base.
-unconstrained = _hp_project_all(ccr_v3, cwr_v3, pop_latest_v3, label="hp_v3_shrunk_rescaled")
-# v2 (prior production): multi-vintage CCRs, raw CWR, raw ACS base — kept for §4b comparison.
-unconstrained_v2 = _hp_project_all(ccr_v2, cwr, pop_latest, label="hp_v2_multivintage")
+def launch_and_project(ccr_frame, cwr_frame, base_pop, label):
+    step = _hp_project_all(ccr_frame, cwr_frame, base_pop,
+                           DETAIL_YEAR_TOWN, DETAIL_YEAR_TOWN + STEP_YEARS, label)
+    launch_frame = build_town_launch_population(
+        step[step["year"] == DETAIL_YEAR_TOWN], pep_towns, parent_agesex,
+        detail_year=DETAIL_YEAR_TOWN, launch_year=LAUNCH_YEAR_TOWN,
+        projected=step[step["year"] == DETAIL_YEAR_TOWN + STEP_YEARS],
+        step_years=STEP_YEARS, detail_source="census_acs5",
+        detail_vintage=ACS_VINTAGE_LABEL, parent_label=PARENT_LABEL,
+    )
+    check_town_launch_foots(launch_frame, parent_agesex)
+    projected = _hp_project_all(ccr_frame, cwr_frame, launch_frame,
+                                LAUNCH_YEAR_TOWN, END_YEAR_TOWN, label)
+    return launch_frame, projected
 
-print(f"v3 unconstrained rows: {len(unconstrained):,}  "
-      f"({unconstrained['geoid'].nunique()} towns, years {sorted(unconstrained['year'].unique())})")
-print(f"v2 unconstrained rows: {len(unconstrained_v2):,}")
+
+# Production: blended structure + shrunk CCRs + shrunk CWR.
+town_launch, unconstrained = launch_and_project(ccr_v3, cwr_v3, base_structure, "hp_v4_launch")
+# Unrefined: raw ACS structure, multi-vintage CCRs and CWR without shrinkage.
+town_launch_v2, unconstrained_v2 = launch_and_project(ccr_v2, cwr, pop_latest, "hp_v2_multivintage")
+
+launch_tbl = town_launch_summary(town_launch)
+print()
+print(f"Town launch population, {LAUNCH_YEAR_TOWN} — status: "
+      f"{sorted(town_launch['value_status'].unique())}; method: {town_launch['method'].iloc[0]}")
+print(launch_tbl[["geoid", "geography", "population", "raw_total", "control_total",
+                  "control_factor", "detail_year", "control_vintage"]]
+      .to_string(index=False, float_format=lambda x: f"{x:,.4f}" if abs(x) < 10 else f"{x:,.0f}"))
+print()
+print(f"sum of towns: {launch_tbl['population'].sum():,.1f}; "
+      f"county published total: {parent_agesex['population'].sum():,.1f}")
+print()
+print("Kingsbury — how we built the launch population:")
+print(" ", launch_tbl.loc[launch_tbl["geography"] == "Kingsbury town", "notes"].iloc[0])
+"""),
+    code("""
+# Diagnostics: (1) how far the published totals moved each town's level;
+# (2) how far the fit moved individual cells; (3) three towns' age profiles.
+fig, axes = plt.subplots(1, 3, figsize=(18, 4.8))
+lt = launch_tbl.assign(dev=100 * (launch_tbl["control_factor"] - 1)).sort_values("dev")
+axes[0].barh(lt["geography"].str.replace(" town", ""), lt["dev"], color="C0")
+axes[0].axvline(0, color="black", linewidth=0.6)
+axes[0].set_xlabel("published total vs aged ACS-based total (%)")
+axes[0].set_title(f"Level adjustment to the published {LAUNCH_YEAR_TOWN} town total")
+axes[0].grid(True, alpha=0.3, axis="x")
+
+cell = town_launch.assign(
+    ratio=town_launch["population"].astype(float)
+    / (town_launch["raw_population"].astype(float)
+       * town_launch["geoid"].map(launch_tbl.set_index("geoid")["control_factor"]))
+)
+by_band = cell.groupby(["age_band_start", "sex"])["ratio"].median().unstack("sex")
+axes[1].plot(by_band.index, by_band["M"], marker="o", label="male")
+axes[1].plot(by_band.index, by_band["F"], marker="o", label="female")
+axes[1].axhline(1, color="black", linewidth=0.6)
+axes[1].set_xlabel("age band start")
+axes[1].set_ylabel("median cell adjustment beyond the level factor")
+axes[1].set_title("Shape adjustment to the county's published age × sex")
+axes[1].legend(); axes[1].grid(True, alpha=0.3)
+
+for i, town in enumerate(["Kingsbury town", "Whitehall town", "Putnam town"]):
+    g = names.index[names["geography"].str.startswith(town)][0]
+    acs = pop_latest_v3[pop_latest_v3["geoid"] == g].groupby("age_band_start")["population"].sum()
+    lau = town_launch[town_launch["geoid"] == g].groupby("age_band_start")["population"].sum().astype(float)
+    axes[2].plot(acs.index, 100 * acs / acs.sum(), color=f"C{i}", linestyle=":", linewidth=1.2)
+    axes[2].plot(lau.index, 100 * lau / lau.sum(), color=f"C{i}", linewidth=1.8,
+                 label=town.replace(" town", ""))
+axes[2].set_xlabel("age band start"); axes[2].set_ylabel("% of town population")
+axes[2].set_title(f"Age profile: ACS {DETAIL_YEAR_TOWN} (dotted) vs launch {LAUNCH_YEAR_TOWN} (solid)")
+axes[2].legend(); axes[2].grid(True, alpha=0.3)
+fig.tight_layout()
+plt.show()
+
+print("Largest cell adjustments beyond the level factor (ratio far from 1 = outlier):")
+print(cell.assign(town=cell["geography"])
+      .loc[(cell["ratio"] - 1).abs().sort_values(ascending=False).index]
+      [["geoid", "town", "sex", "age_band_start", "raw_population", "population", "ratio"]]
+      .head(8).to_string(index=False, float_format=lambda x: f"{x:,.2f}"))
+print()
+flagged = launch_tbl[launch_tbl["notes"].str.contains("Caution")]
+print(f"Towns the builder flags (published total more than 10% from the pre-fit total): {len(flagged)}")
+for _, r in flagged.iterrows():
+    print(f"  {r['geoid']} {r['geography']}: {r['notes'].split('Caution: ')[1]}")
+"""),
+    md("""
+**Reading the launch diagnostics.**
+
+- **Fort Ann is the outlier.** Its published total fell from 5,530 in
+  2022 to 4,247 in 2025, almost exactly the fall in the county's
+  group-quarters population over the same years (2,746 to 1,494). A
+  state prison in the town closed in late 2024. The town model cannot
+  anticipate that, and the fit spreads the loss across all of Fort
+  Ann's ages when it was in fact concentrated among working-age men in
+  the prison. The builder flags the town in `notes`. Fort Ann's total
+  is the published one; its age × sex split is the least reliable of
+  the 17. Notebook 13 §7 shows the same weakness against the 2020
+  Census: Fort Ann is the one town the structure blend makes clearly
+  worse.
+- **Ages 85 and over are cut by about 40% in every town.** The CCR cap
+  (0.85 to 1.20) is a floor as well as a ceiling, and at the oldest
+  ages the true five-year survival ratio is well below 0.85. So the
+  town model keeps too many of the oldest people alive, and the fit to
+  the county's published age × sex population removes them again, by
+  the same proportion in every town. The launch values are not
+  affected; the pre-fit `raw_population` at ages 85+ is overstated.
+- **The other towns move little:** published totals within 4% of the
+  pre-fit totals, and cell adjustments of a few percent.
 """),
     # ---------------------------------------------------------------
     md("""
@@ -387,97 +579,65 @@ print(county_sum_by_year.astype(int).to_string())
 """),
     # ---------------------------------------------------------------
     md("""
-## 4. Apply IPF constraint per scenario (v2 production)
+## 4. Apply the IPF constraint per scenario
 
 The Notebook 08 county forecast publishes population by (year, scenario,
-sex, single year of age) for 2024-2050. The town projection lives at
-(year, scenario, sex, 5-year age band), so we first **aggregate the
-county forecast to 5-year bands** matching the town bands, then apply
-**IPF** column-only: per (sex, age band), scale all towns so the sum
-equals the county target at that cell. The town pyramids' *shapes* are
-preserved as much as possible; the *level* of each (sex, age) marginal
-matches the county forecast.
+sex, single year of age). The town projection lives at (year, scenario,
+sex, 5-year age band), so we first **sum the county forecast to 5-year
+bands**, then apply **IPF** column-only: per (sex, age band), scale all
+towns so the sum equals the county target at that cell. The town
+pyramids' *shapes* are preserved as much as possible; the *level* of
+each (sex, age) marginal matches the county forecast.
 
-For the base year (2022) the ACS town totals already equal the ACS
-county total by construction — no constraint applied.
-
-Pro-rata (v1) is computed in §4b for comparison.
+The launch year is already fitted to the county's published age × sex
+population and to the published town totals (§3), identically in every
+scenario.
 """),
     code("""
-from popfc.constrain.ipf import apply_ipf_constraint
-from popfc.models.hamilton_perry import FIVE_YEAR_BANDS
-
-# Helper: aggregate county-level single-year forecast to 5-year bands matching town schema.
-def _county_pyramid_5yr(county_fc: pd.DataFrame, geoid: str, scenario: str, year: int) -> pd.DataFrame:
-    sub = county_fc[
-        (county_fc["geoid"] == geoid) & (county_fc["scenario"] == scenario)
-        & (county_fc["year"] == year)
-    ][["sex", "age", "population"]].copy()
-    sub["population"] = sub["population"].astype(float)
-    rows = []
-    for (start, end) in FIVE_YEAR_BANDS:
-        if end < 199:  # closed band
-            mask = sub["age"].between(start, end)
-        else:           # open band (85+); county SYA tops at 85
-            mask = sub["age"] >= start
-        for sex in ("M", "F"):
-            v = float(sub[mask & (sub["sex"] == sex)]["population"].sum())
-            rows.append({"sex": sex, "age_band_start": int(start), "population": v})
-    return pd.DataFrame(rows)
-
-
-county_forecasts = pd.read_parquet(DATA_INTERIM / "county_forecasts.parquet")
-wash_county = (
+county_bands = single_year_to_five_year_bands(
     county_forecasts[county_forecasts["geoid"] == WASHINGTON]
-    .groupby(["year", "scenario"])["population"].sum().reset_index()
+    [["year", "scenario", "sex", "age", "population"]]
 )
-constraint_years = sorted(y for y in unconstrained["year"].unique() if y > BASE_YEAR_TOWN)
+wash_county = county_bands.groupby(["year", "scenario"])["population"].sum().reset_index()
+constraint_years = list(range(LAUNCH_YEAR_TOWN + STEP_YEARS, END_YEAR_TOWN + 1, STEP_YEARS))
+FORECAST_COLUMNS = HP_PROJECTION_COLUMNS + ["constraint_factor", "constraint_applied"]
 
-constrained_frames: list[pd.DataFrame] = []
-ipf_convergence: list[dict] = []
-for scen in SCENARIOS:
-    for year in constraint_years:
-        target_pyramid = _county_pyramid_5yr(county_forecasts, WASHINGTON, scen, year)
-        seed = unconstrained[unconstrained["year"] == year][
-            ["geoid", "geography", "sex", "age_band_start", "age_band_end", "population"]
-        ].copy()
-        result = apply_ipf_constraint(
-            seed, column_targets=target_pyramid,
-            column_dims=("sex", "age_band_start"),
-        )
-        adj = result.adjusted.copy()
-        adj["year"] = int(year)
-        adj["scenario"] = scen
-        adj["projection_vintage"] = "hp_v3_shrunk_rescaled"
-        # IPF on a single-pass column-only is exact; report 1.0 as the
-        # average constraint factor (per-cell factors are NOT uniform here,
-        # but the per-town column factor is what matters for downstream).
-        adj["constraint_factor"] = 1.0
-        adj["constraint_applied"] = True
-        constrained_frames.append(adj)
-        ipf_convergence.append({
-            "year": year, "scenario": scen,
-            "converged": result.converged,
-            "iterations": result.iterations,
-            "max_abs_change": result.max_abs_change,
-        })
 
-# Base year — leave as ACS unconstrained; emit once per scenario.
-base = unconstrained[unconstrained["year"] == BASE_YEAR_TOWN].copy()
-base["constraint_factor"] = 1.0
-base["constraint_applied"] = False
-for scen in SCENARIOS:
-    b = base.copy()
-    b["scenario"] = scen
-    constrained_frames.append(b)
+def constrain_to_county(unconstrained_frame, launch_frame, label):
+    frames, convergence = [], []
+    cell_cols = ["geoid", "geography", "sex", "age_band_start", "age_band_end", "population"]
+    for scen in SCENARIOS:
+        for year in constraint_years:
+            target = county_bands[(county_bands["scenario"] == scen)
+                                  & (county_bands["year"] == year)]
+            seed = unconstrained_frame[unconstrained_frame["year"] == year][cell_cols].copy()
+            result = apply_ipf_constraint(
+                seed, column_targets=target[["sex", "age_band_start", "population"]],
+                column_dims=("sex", "age_band_start"),
+            )
+            adj = result.adjusted.copy()
+            adj["year"] = int(year)
+            frames.append(adj.assign(scenario=scen))
+            convergence.append({"year": year, "scenario": scen, "converged": result.converged,
+                                "iterations": result.iterations,
+                                "max_abs_change": result.max_abs_change})
+        frames.append(launch_frame[cell_cols].assign(year=LAUNCH_YEAR_TOWN, scenario=scen))
+    out = pd.concat(frames, ignore_index=True)
+    out["population"] = out["population"].astype("Float64")
+    out["projection_vintage"] = label
+    # Per-cell factors are not uniform under IPF; 1.0 is a placeholder kept for schema stability.
+    out["constraint_factor"] = 1.0
+    out["constraint_applied"] = True
+    return out[FORECAST_COLUMNS], pd.DataFrame(convergence)
 
-town_forecasts = pd.concat(constrained_frames, ignore_index=True)
+
+town_forecasts, ipf_convergence = constrain_to_county(unconstrained, town_launch, "hp_v4_launch")
 print(f"town_forecasts rows: {len(town_forecasts):,}")
 print(f"  scenarios: {sorted(town_forecasts['scenario'].unique())}")
 print(f"  years: {sorted(town_forecasts['year'].unique())}")
 print()
 print("IPF convergence:")
-print(pd.DataFrame(ipf_convergence).to_string(index=False))
+print(ipf_convergence.to_string(index=False))
 """),
     # ---------------------------------------------------------------
     md("""
@@ -499,75 +659,41 @@ print(county_pv.loc[constraint_years].round(0).astype(int).to_string())
 """),
     # ---------------------------------------------------------------
     md("""
-## 4b. v2 vs v3 — what the audit follow-ups changed
+## 4b. What the input refinements change
 
-v2 (multi-vintage CCRs + IPF, raw ACS base) was the production method
-after Batch 6. v3 adds the two Notebook-12 audit follow-ups: PEP
-base-year rescaling (§1b) and CCR shrinkage toward the county
-reference (§2b). Both v2 and v3 are IPF-constrained to the same
-Notebook-08 county forecast, so the county total is identical — what
-changes is the cross-town redistribution.
-
-Expected: v3 corrects the towns the audit flagged — Hampton and
-Hartford (base-year errors) start from the right level, and Whitehall's
-unsupported +36% growth is pulled toward the county trend by CCR
-shrinkage.
+The **unrefined** path uses each town's raw ACS structure and its own
+multi-vintage CCRs and CWR. The **production** path adds the structure
+blend (§1c) and the CCR and CWR shrinkage (§2b). Both launch from the
+same published town totals and are IPF-constrained to the same county
+forecast, so the launch totals and the county total are identical. What
+differs is each town's age structure and its cohort change ratios, and
+therefore how the county's decline is shared out among the towns.
 """),
     code("""
-def _ipf_constrain_all(unconstrained_frame: pd.DataFrame, vintage_label: str) -> pd.DataFrame:
-    frames: list[pd.DataFrame] = []
-    for scen in SCENARIOS:
-        for year in constraint_years:
-            target_pyramid = _county_pyramid_5yr(county_forecasts, WASHINGTON, scen, year)
-            seed = unconstrained_frame[unconstrained_frame["year"] == year][
-                ["geoid", "geography", "sex", "age_band_start", "age_band_end", "population"]
-            ].copy()
-            result = apply_ipf_constraint(
-                seed, column_targets=target_pyramid,
-                column_dims=("sex", "age_band_start"),
-            )
-            adj = result.adjusted.copy()
-            adj["year"] = int(year); adj["scenario"] = scen
-            adj["projection_vintage"] = vintage_label
-            adj["constraint_factor"] = 1.0; adj["constraint_applied"] = True
-            frames.append(adj)
-    base_u = unconstrained_frame[unconstrained_frame["year"] == BASE_YEAR_TOWN].copy()
-    base_u["constraint_factor"] = 1.0; base_u["constraint_applied"] = False
-    for scen in SCENARIOS:
-        b = base_u.copy(); b["scenario"] = scen
-        frames.append(b)
-    return pd.concat(frames, ignore_index=True)
-
-
-town_forecasts_v2 = _ipf_constrain_all(unconstrained_v2, "hp_v2_multivintage")
+town_forecasts_v2, _ = constrain_to_county(unconstrained_v2, town_launch_v2, "hp_v2_multivintage")
 
 def _yr_totals(df, year):
-    return df[df["year"] == year].groupby(["geoid", "geography"])["population"].sum()
+    return df[df["year"] == year].groupby(["geoid", "geography"])["population"].sum().astype(float)
 
 b_v2 = town_forecasts_v2[town_forecasts_v2["scenario"] == "baseline"]
 b_v3 = town_forecasts[town_forecasts["scenario"] == "baseline"]
-
-# v2 and v3 have different base-year totals (v3 base is PEP-rescaled), so
-# show each version's own 2022 base alongside its 2047 endpoint.
-base_v2 = _yr_totals(b_v2, BASE_YEAR_TOWN)
-base_v3 = _yr_totals(b_v3, BASE_YEAR_TOWN)
-v2_2047 = _yr_totals(b_v2, 2047)
-v3_2047 = _yr_totals(b_v3, 2047)
-
 cmp = pd.DataFrame({
-    "v2_base": base_v2.round(0).astype(int),
-    "v2_2047": v2_2047.round(0).astype(int),
-    "v3_base": base_v3.round(0).astype(int),
-    "v3_2047": v3_2047.round(0).astype(int),
+    "launch": _yr_totals(b_v3, LAUNCH_YEAR_TOWN).round(0).astype(int),
+    "unrefined_end": _yr_totals(b_v2, END_YEAR_TOWN).round(0).astype(int),
+    "production_end": _yr_totals(b_v3, END_YEAR_TOWN).round(0).astype(int),
 })
-cmp["v2_pct"] = 100 * (cmp["v2_2047"] / cmp["v2_base"] - 1)
-cmp["v3_pct"] = 100 * (cmp["v3_2047"] / cmp["v3_base"] - 1)
+assert np.allclose(_yr_totals(b_v2, LAUNCH_YEAR_TOWN), _yr_totals(b_v3, LAUNCH_YEAR_TOWN))
+cmp["v2_pct"] = 100 * (cmp["unrefined_end"] / cmp["launch"] - 1)
+cmp["v3_pct"] = 100 * (cmp["production_end"] / cmp["launch"] - 1)
 cmp = cmp.reset_index()
-cmp["town"] = cmp["geography"].str.split(",").str[0]
-print("Washington towns — v2 vs v3 forecast, 2022 base → 2047 baseline:")
-print(cmp[["town", "v2_base", "v3_base", "v2_pct", "v3_pct"]]
+cmp["town"] = cmp["geography"].str.replace(" town", "")
+print(f"Washington towns — unrefined vs production, {LAUNCH_YEAR_TOWN} → {END_YEAR_TOWN} baseline:")
+print(cmp[["geoid", "town", "launch", "unrefined_end", "production_end", "v2_pct", "v3_pct"]]
       .sort_values("v3_pct")
       .to_string(index=False, float_format=lambda x: f"{x:+.1f}"))
+print()
+print(f"spread across towns of % change: unrefined {cmp['v2_pct'].min():+.1f} to {cmp['v2_pct'].max():+.1f}; "
+      f"production {cmp['v3_pct'].min():+.1f} to {cmp['v3_pct'].max():+.1f}")
 """),
     code("""
 fig, ax = plt.subplots(figsize=(11, 6))
@@ -576,39 +702,28 @@ y_pos = np.arange(len(order))
 v2_pcts = cmp.set_index("town").loc[order, "v2_pct"].astype(float)
 v3_pcts = cmp.set_index("town").loc[order, "v3_pct"].astype(float)
 ax.barh(y_pos - 0.2, v2_pcts.to_numpy(), height=0.4,
-        color="C3", alpha=0.7, label="v2 (multi-vintage CCR, raw ACS base)")
+        color="C3", alpha=0.7, label="unrefined (raw ACS structure, town CCRs and CWR)")
 ax.barh(y_pos + 0.2, v3_pcts.to_numpy(), height=0.4,
-        color="C0", alpha=0.85, label="v3 (+ PEP rescale + CCR shrinkage) — production")
+        color="C0", alpha=0.85, label="production (blended structure, shrunk CCRs and CWR)")
 ax.axvline(0, color="black", linewidth=0.6)
 ax.set_yticks(y_pos)
 ax.set_yticklabels(order)
-ax.set_xlabel("% population change 2022 → 2047 (baseline scenario)")
-ax.set_title("Washington towns — v2 vs v3 (audit follow-ups) forecast comparison")
+ax.set_xlabel(f"% population change {LAUNCH_YEAR_TOWN} → {END_YEAR_TOWN} (baseline scenario)")
+ax.set_title("Washington towns — unrefined vs production inputs")
 ax.grid(True, alpha=0.3, axis="x")
 ax.legend(loc="lower right", fontsize=9)
 fig.tight_layout()
 plt.show()
 """),
     md("""
-**Reading the comparison.** v3 (blue) vs v2 (red), per town:
+**Reading the comparison.** Production (blue) pulls the towns toward the
+county-wide rate of change. The unrefined inputs (red) spread them
+further apart, and Notebook 12 traced the widest of those gaps to ACS
+sampling noise in single cohorts (Whitehall's 30-34 cohort and its
+child-woman ratio), not to demographic differences we can verify.
 
-- **Whitehall**: the audit's headline problem. v2 projected +36% off
-  an anomalous 30-34 ACS cohort feeding an inflated child-woman ratio
-  (CWR ≈ 0.42 vs the county's ≈ 0.24). CCR + CWR shrinkage toward the
-  county reference pulls it down to ≈ +22% — no longer a wild outlier,
-  now within the spread of the other towns. Whitehall keeps 2/3 of its
-  own signal (w ≈ 0.67 at pop 4,005), so a genuinely younger age
-  structure still shows through, just not at the artifactual level.
-- **Hampton / Hartford**: their *base* levels move (Hampton's v3 base
-  drops to the PEP 858, Hartford's rises to PEP 2,179) — the % change
-  is measured off the corrected base, so these are now anchored to the
-  authoritative total.
-- **Small towns (Putnam, Dresden, White Creek)**: shrinkage damps
-  their high-CV CCRs, so their v3 trajectories sit closer to the
-  county-wide rate.
-
-County total is unchanged — IPF constrains the cross-town sum to the
-same Notebook 08 forecast in both versions.
+The county total is the same in both — IPF constrains the cross-town
+sum to the same Notebook 08 forecast.
 """),
     # ---------------------------------------------------------------
     md("""
@@ -635,307 +750,206 @@ plt.show()
 ### 5b. Indexed comparison — selected towns, annual interpolation
 
 Compare growth trajectories across a subset of towns on a single chart by
-indexing each town's population to its 2022 value = 100. Indexing removes
-the size-difference distortion (Kingsbury at ~12k would otherwise dominate
-Jackson at ~1.7k) and lets us read shape directly.
+indexing each town's population to its launch-year value = 100. Indexing
+removes the size-difference distortion (Kingsbury at ~12.8k would
+otherwise dominate Jackson at ~1.7k) and lets us read shape directly.
 
 **Selected towns**:
 - *Southern* — Cambridge, White Creek, Jackson, Salem, Greenwich
 - *Northern* — Granville, Kingsbury (the largest town in the county, picked
   for the size-and-trend contrast against the smaller southern towns)
 
-**Interpolation method**. The Hamilton-Perry projector emits 5-year endpoints
-(2022, 2027, 2032, 2037, 2042, 2047), and notebook 08's county forecast emits
-annual values. We linearly interpolate each town's population between its
-5-year endpoints to get annual values 2022→2047, then rescale every year so
-the annual town totals sum exactly to the annual county forecast. The
-rescaling factor at each year is `county_annual_target / sum_of_interpolated_towns`,
-applied uniformly to all 17 towns at that year — so within-year town shares
-are preserved while the annual sum hits the county target on the nose.
-
-For 2022, the county "target" is the sum of the ACS-based town totals.
-For years after 2022 and before the county forecast's launch year, the
-target is the published county total from `population_reconciled.parquet`.
-From the launch year on, the target is the county forecast.
+**Interpolation method**. The Hamilton-Perry projector emits 5-year
+endpoints, and Notebook 08's county forecast emits annual values. We
+linearly interpolate each town's population between its 5-year endpoints
+to get annual values, then rescale every year so the annual town totals
+sum exactly to the annual county forecast. The rescaling factor at each
+year is `county_annual_target / sum_of_interpolated_towns`, applied
+uniformly to all 17 towns at that year. At the launch year and at every
+5-year endpoint the factor is 1: the towns already sum to the county.
 """),
     code("""
 SELECTED_SOUTHERN = ["Cambridge town", "White Creek town", "Jackson town",
                      "Salem town", "Greenwich town"]
 SELECTED_NORTHERN = ["Granville town", "Kingsbury town"]
 SELECTED_TOWNS = SELECTED_SOUTHERN + SELECTED_NORTHERN
-ANNUAL_YEARS = list(range(BASE_YEAR_TOWN, END_YEAR_TOWN + 1))
+ANNUAL_YEARS = list(range(LAUNCH_YEAR_TOWN, END_YEAR_TOWN + 1))
+ENDPOINT_YEARS = [LAUNCH_YEAR_TOWN] + constraint_years
 
-# Baseline town endpoints (sum across sex × age band).
-tf_base_totals = (
-    town_forecasts[town_forecasts["scenario"] == "baseline"]
-    .groupby(["geography", "year"])["population"].sum()
-    .reset_index()
-)
-town_wide = tf_base_totals.pivot(index="geography", columns="year", values="population")
-
-# Linear interpolation between 5-year endpoints, annual.
-town_annual = town_wide.reindex(columns=ANNUAL_YEARS).astype(float).interpolate(
-    method="linear", axis=1, limit_area="inside"
-)
-
-# County annual targets.
-county_baseline_annual = (
+county_target = (
     wash_county[wash_county["scenario"] == "baseline"]
-    .set_index("year")["population"].astype(float)
+    .set_index("year")["population"].astype(float).reindex(ANNUAL_YEARS)
 )
-county_published = (
-    pd.read_parquet(DATA_INTERIM / "population_reconciled.parquet")
-    .query("geoid == @WASHINGTON").set_index("year")["population"].astype(float)
-)
-county_target = pd.Series(index=ANNUAL_YEARS, dtype=float)
-county_target.loc[BASE_YEAR_TOWN] = float(town_annual[BASE_YEAR_TOWN].sum())
-for y in ANNUAL_YEARS:
-    if y == BASE_YEAR_TOWN:
-        continue
-    if y in county_baseline_annual.index:
-        county_target.loc[y] = float(county_baseline_annual.loc[y])
-    elif y in county_published.index:
-        county_target.loc[y] = float(county_published.loc[y])
+assert county_target.notna().all()
 
-# Rescale so interpolated town sums hit the county target exactly.
-town_sums_annual = town_annual.sum(axis=0)
-rescale = county_target / town_sums_annual
-town_constrained = town_annual.multiply(rescale, axis=1)
 
-# Verify
+def annual_town_totals(forecast_frame):
+    totals = (forecast_frame[forecast_frame["scenario"] == "baseline"]
+              .groupby(["geography", "year"])["population"].sum().astype(float).reset_index())
+    wide = totals.pivot(index="geography", columns="year", values="population")
+    annual = wide.reindex(columns=ANNUAL_YEARS).interpolate(
+        method="linear", axis=1, limit_area="inside")
+    return annual.multiply(county_target / annual.sum(axis=0), axis=1)
+
+
+town_constrained = annual_town_totals(town_forecasts)
 check = pd.DataFrame({
     "town_sum_after_rescale": town_constrained.sum(axis=0).round(1),
     "county_target": county_target.round(1),
     "diff": (town_constrained.sum(axis=0) - county_target).round(6),
 })
 print("Constraint check — annual town sums vs county target (should match exactly):")
-print(check.loc[[BASE_YEAR_TOWN, BASE_YEAR_TOWN + 1, BASE_YEAR_TOWN + 5, BASE_YEAR_TOWN + 10,
-                 BASE_YEAR_TOWN + 15, END_YEAR_TOWN]].to_string())
+print(check.loc[[LAUNCH_YEAR_TOWN, LAUNCH_YEAR_TOWN + 1, LAUNCH_YEAR_TOWN + 5,
+                 LAUNCH_YEAR_TOWN + 10, LAUNCH_YEAR_TOWN + 15, END_YEAR_TOWN]].to_string())
 
-# Index to 2022 = 100.
-town_indexed = town_constrained.div(town_constrained[BASE_YEAR_TOWN], axis=0) * 100.0
-county_indexed = county_target / county_target.loc[BASE_YEAR_TOWN] * 100.0
+town_indexed = town_constrained.div(town_constrained[LAUNCH_YEAR_TOWN], axis=0) * 100.0
+county_indexed = county_target / county_target.loc[LAUNCH_YEAR_TOWN] * 100.0
 """),
     code("""
-fig, ax = plt.subplots(figsize=(12, 6.5))
 southern_colors = plt.cm.Blues(np.linspace(0.45, 0.95, len(SELECTED_SOUTHERN)))
 northern_colors = plt.cm.Reds(np.linspace(0.55, 0.90, len(SELECTED_NORTHERN)))
 
-for town, color in zip(SELECTED_SOUTHERN, southern_colors):
-    line = town_indexed.loc[town]
-    ax.plot(line.index, line.values, color=color, linewidth=1.8, marker="o", markersize=2.5,
-            label=f"S: {town.replace(' town','')}")
 
-for town, color in zip(SELECTED_NORTHERN, northern_colors):
-    line = town_indexed.loc[town]
-    ax.plot(line.index, line.values, color=color, linewidth=1.8, marker="o", markersize=2.5,
-            label=f"N: {town.replace(' town','')}")
+def plot_indexed(ax, indexed, title):
+    for town, color in zip(SELECTED_SOUTHERN, southern_colors):
+        line = indexed.loc[town]
+        ax.plot(line.index, line.values, color=color, linewidth=1.8, marker="o", markersize=2.5,
+                label=f"S: {town.replace(' town','')}")
+    for town, color in zip(SELECTED_NORTHERN, northern_colors):
+        line = indexed.loc[town]
+        ax.plot(line.index, line.values, color=color, linewidth=1.8, marker="o", markersize=2.5,
+                label=f"N: {town.replace(' town','')}")
+    ax.plot(county_indexed.index, county_indexed.values, color="black", linewidth=1.4,
+            linestyle="--", alpha=0.7, label="WashCo county (reference)")
+    ax.axhline(100, color="grey", linewidth=0.5)
+    for y in ENDPOINT_YEARS:
+        ax.axvline(y, color="grey", linewidth=0.3, alpha=0.4)
+    ax.set_xlabel("year")
+    ax.set_title(title)
+    ax.grid(True, alpha=0.3, axis="y")
 
-ax.plot(county_indexed.index, county_indexed.values, color="black", linewidth=1.4,
-        linestyle="--", alpha=0.7, label="WashCo county (reference)")
 
-ax.axhline(100, color="grey", linewidth=0.5)
-# Mark the 5-year forecast endpoints on the x-axis.
-for y in sorted(town_wide.columns):
-    ax.axvline(y, color="grey", linewidth=0.3, alpha=0.4)
-ax.set_xlabel("year")
-ax.set_ylabel("indexed population (2022 = 100)")
-ax.set_title("Selected Washington County towns — indexed population trajectories, baseline scenario\\n"
+fig, ax = plt.subplots(figsize=(12, 6.5))
+plot_indexed(ax, town_indexed,
+             "Selected Washington County towns — indexed population trajectories, baseline scenario\\n"
              "(linear interpolation between 5-year endpoints, rescaled annually to county total)")
-ax.grid(True, alpha=0.3, axis="y")
+ax.set_ylabel(f"indexed population ({LAUNCH_YEAR_TOWN} = 100)")
 ax.legend(loc="best", fontsize=9, ncol=2)
 fig.tight_layout()
 plt.show()
 
-# Tabular summary at endpoint years.
 print()
-print("Indexed values at 5-year endpoints (2022 = 100):")
-endpoint_yrs = sorted(town_wide.columns)
-print(town_indexed.loc[SELECTED_TOWNS, endpoint_yrs].round(1).to_string())
+print(f"Indexed values at 5-year endpoints ({LAUNCH_YEAR_TOWN} = 100):")
+print(town_indexed.loc[SELECTED_TOWNS, ENDPOINT_YEARS].round(1).to_string())
 print()
-# Absolute 2022 and 2047 values for context (since the indexed plot hides them)
 abs_table = pd.DataFrame({
-    "pop_2022": town_constrained.loc[SELECTED_TOWNS, BASE_YEAR_TOWN].round(0).astype(int),
-    "pop_2047": town_constrained.loc[SELECTED_TOWNS, END_YEAR_TOWN].round(0).astype(int),
+    f"pop_{LAUNCH_YEAR_TOWN}": town_constrained.loc[SELECTED_TOWNS, LAUNCH_YEAR_TOWN].round(0).astype(int),
+    f"pop_{END_YEAR_TOWN}": town_constrained.loc[SELECTED_TOWNS, END_YEAR_TOWN].round(0).astype(int),
     "abs_change": (town_constrained.loc[SELECTED_TOWNS, END_YEAR_TOWN]
-                   - town_constrained.loc[SELECTED_TOWNS, BASE_YEAR_TOWN]).round(0).astype(int),
+                   - town_constrained.loc[SELECTED_TOWNS, LAUNCH_YEAR_TOWN]).round(0).astype(int),
     "pct_change": ((town_constrained.loc[SELECTED_TOWNS, END_YEAR_TOWN]
-                    / town_constrained.loc[SELECTED_TOWNS, BASE_YEAR_TOWN] - 1) * 100).round(1),
+                    / town_constrained.loc[SELECTED_TOWNS, LAUNCH_YEAR_TOWN] - 1) * 100).round(1),
 })
-print("Absolute 2022 → 2047 (for size context):")
+print(f"Absolute {LAUNCH_YEAR_TOWN} → {END_YEAR_TOWN} (for size context):")
 print(abs_table.to_string())
 """),
     md("""
-**Reading the plot.** Lines above 100 are towns that grow relative to 2022;
-lines below 100 are towns that decline. The dashed black line is the
-Washington County total (declining roughly −20% by 2047 in baseline),
-providing a reference. Towns whose lines diverge from the county line
-positively are gaining share within the county; those that fall below it
-are losing share.
-
-This plot uses the **production CCR cap (0.85, 1.20)** per 5-year step.
-The numeric values above are what's saved to
-`data_interim/town_forecasts.parquet`. Section 5c below shows what these
-trajectories looked like under the wider legacy cap — the change is
-substantial for the rural northern towns.
+**Reading the plot.** Lines above 100 are towns that grow relative to the
+launch year; lines below 100 are towns that decline. The dashed black
+line is the Washington County total, providing a reference. Towns whose
+lines sit above the county line are gaining share within the county;
+those below it are losing share.
 
 **Read these town-level numbers for *insight*, not prediction.** The
-Hamilton-Perry method extrapolates one pair of ACS vintages (2015-2019 vs
-2020-2024) for 25 years. At the town level — especially for towns under
-~3,000 population — that's enough to amplify recent trends, ACS sampling
-noise, and any COVID-era movement, into a trajectory that the model
-cannot validate. The county-level total (cohort-component) is the
-predictive output we trust; the town-level breakdown is descriptive
-context for thinking about *which* parts of the county are growing or
-declining, not numerical forecasts.
+launch-year totals are the Census Bureau's. Everything after that is the
+Hamilton-Perry method extrapolating ACS-based cohort change ratios for
+25 years. At the town level — especially for towns under ~3,000
+population — that can amplify recent trends and ACS sampling noise into
+a trajectory the model cannot validate. The county-level total
+(cohort-component) is the predictive output we trust; the town-level
+breakdown is descriptive context for thinking about *which* parts of the
+county are growing or declining.
 
 Method-driven caveats:
 - The interpolation is *linear* between 5-year endpoints, so within each
-  5-year block the trajectory is a straight line by construction (not a
-  modeled annual path). The kinks at 2027 / 2032 / 2037 / 2042 are
-  interpolation artifacts, not modeled inflection points.
+  5-year block the trajectory is a straight line by construction. The
+  kinks at the endpoints are interpolation artifacts, not modeled
+  inflection points.
 - Annual rescaling to the county total uses a *uniform* per-year factor
-  across all 17 towns, preserving within-year shares while pinning the
-  annual sum.
+  across all 17 towns.
 """),
     # ---------------------------------------------------------------
     md("""
 ### 5c. Sensitivity to the CCR cap
 
 The Hamilton-Perry projector clips CCRs to a band before iterating them
-forward. The default cap is wide — (0.5, 2.0) per 5-year step — which
-allows ratios to halve or double each step and **compound up to 32x over
-the 5-step horizon**. For rural Washington County towns whose ACS
-vintages happen to capture COVID-era in-migration, the unconstrained
-projection then grows runaway: the sum of all 17 unconstrained towns
-reached ~77k by 2047 while the cohort-component county total declines
-toward ~46k. The pro-rata constraint resolves the disagreement by
-uniformly haircutting every town by ~40% in 2047, which over-corrects
-towns whose unconstrained projection wasn't already growing.
+forward. The library default cap is wide — (0.5, 2.0) per 5-year step —
+which allows ratios to halve or double each step and **compound up to
+32x over the 5-step horizon**. For rural towns whose ACS vintages happen
+to capture COVID-era in-migration, a single-pair CCR under that cap
+grows runaway.
 
 The production cap (0.85, 1.20) compresses CCRs to roughly ±15-20% per
 step, compounding to about (0.44, 2.49) over the horizon. This still
 captures real demographic differences between southern (Capital District
-spillover) and northern (rural depopulation) Washington but cuts off the
-small-sample noise that drove the extreme legacy-cap trajectories.
+spillover) and northern Washington but cuts off the small-sample noise.
 
-Below: the same 7 selected towns under both caps, indexed to 2022 = 100,
-post-constraint to the baseline county forecast.
+Below: the same 7 selected towns under the legacy path (single ACS
+vintage pair, wide cap, raw ACS structure, no shrinkage) and the
+production path. Both launch from the same published totals and are
+constrained to the same baseline county forecast.
 """),
     code("""
-# Project all 17 towns with the LEGACY cap CCRs.
-proj_list_legacy = []
-for geoid, name in names["geography"].items():
-    town_pop = pop_latest[pop_latest["geoid"] == geoid]
-    if town_pop.empty:
-        continue
-    try:
-        sub = project_one_county_hp(
-            town_pop, ccr_v1_legacy, cwr,
-            base_year=BASE_YEAR_TOWN, end_year=END_YEAR_TOWN,
-            geoid=geoid, geography=name.split(",")[0],
-            scenario="unconstrained",
-            projection_vintage=f"hp_legacy_cap{CCR_CAP_LEGACY}",
-        )
-        proj_list_legacy.append(sub)
-    except ValueError:
-        pass
-unconstrained_legacy = pd.concat(proj_list_legacy, ignore_index=True)
+town_launch_legacy, unconstrained_legacy = launch_and_project(
+    ccr_v1_legacy, cwr, pop_latest, f"hp_legacy_cap{CCR_CAP_LEGACY}")
+town_forecasts_legacy, _ = constrain_to_county(
+    unconstrained_legacy, town_launch_legacy, f"hp_legacy_cap{CCR_CAP_LEGACY}")
+town_constrained_legacy = annual_town_totals(town_forecasts_legacy)
+town_indexed_legacy = town_constrained_legacy.div(
+    town_constrained_legacy[LAUNCH_YEAR_TOWN], axis=0) * 100.0
 
-# Apply baseline pro-rata constraint to the legacy projection.
-constraint_years_legacy = [y for y in unconstrained_legacy["year"].unique() if y > BASE_YEAR_TOWN]
-target_baseline = wash_county[wash_county["scenario"] == "baseline"][["year", "population"]]
-target_baseline = target_baseline[target_baseline["year"].isin(constraint_years_legacy)]
-sub_legacy = unconstrained_legacy[unconstrained_legacy["year"].isin(constraint_years_legacy)].copy()
-constrained_legacy_post = apply_prorata_constraint(sub_legacy, target_baseline)
-base_legacy = unconstrained_legacy[unconstrained_legacy["year"] == BASE_YEAR_TOWN].copy()
-base_legacy["constraint_factor"] = 1.0
-base_legacy["constraint_applied"] = False
-constrained_legacy_post["scenario"] = "baseline_legacy_cap"
-base_legacy["scenario"] = "baseline_legacy_cap"
-town_legacy_constrained = pd.concat([base_legacy, constrained_legacy_post], ignore_index=True)
-
-# Interpolate annual values for the legacy projection (same method as 5b).
-tf_legacy_totals = (
-    town_legacy_constrained.groupby(["geography", "year"])["population"].sum().reset_index()
-)
-town_wide_legacy = tf_legacy_totals.pivot(index="geography", columns="year", values="population")
-town_annual_legacy = town_wide_legacy.reindex(columns=ANNUAL_YEARS).astype(float).interpolate(
-    method="linear", axis=1, limit_area="inside"
-)
-# Rescale annual sums to the county target (same as 5b).
-rescale_legacy = county_target / town_annual_legacy.sum(axis=0)
-town_constrained_legacy_annual = town_annual_legacy.multiply(rescale_legacy, axis=1)
-town_indexed_legacy = town_constrained_legacy_annual.div(
-    town_constrained_legacy_annual[BASE_YEAR_TOWN], axis=0
-) * 100.0
-
-# Side-by-side plot: same 7 towns, both caps.
 fig, axes = plt.subplots(1, 2, figsize=(15, 6.5), sharey=True)
-for ax, town_data, title in [
-    (axes[0], town_indexed_legacy, f"LEGACY cap {CCR_CAP_LEGACY}"),
-    (axes[1], town_indexed,        f"PRODUCTION cap {CCR_CAP_PRODUCTION}"),
-]:
-    for town, color in zip(SELECTED_SOUTHERN, southern_colors):
-        line = town_data.loc[town]
-        ax.plot(line.index, line.values, color=color, linewidth=1.8,
-                marker="o", markersize=2.2, label=f"S: {town.replace(' town','')}")
-    for town, color in zip(SELECTED_NORTHERN, northern_colors):
-        line = town_data.loc[town]
-        ax.plot(line.index, line.values, color=color, linewidth=1.8,
-                marker="o", markersize=2.2, label=f"N: {town.replace(' town','')}")
-    ax.plot(county_indexed.index, county_indexed.values, color="black",
-            linewidth=1.3, linestyle="--", alpha=0.7, label="WashCo (reference)")
-    ax.axhline(100, color="grey", linewidth=0.5)
-    for y in [2027, 2032, 2037, 2042, 2047]:
-        ax.axvline(y, color="grey", linewidth=0.3, alpha=0.4)
-    ax.set_xlabel("year")
-    ax.set_title(title)
-    ax.grid(True, alpha=0.3, axis="y")
-axes[0].set_ylabel("indexed population (2022 = 100)")
+plot_indexed(axes[0], town_indexed_legacy, f"LEGACY: one vintage pair, cap {CCR_CAP_LEGACY}")
+plot_indexed(axes[1], town_indexed, f"PRODUCTION: cap {CCR_CAP_PRODUCTION}, shrinkage")
+axes[0].set_ylabel(f"indexed population ({LAUNCH_YEAR_TOWN} = 100)")
 axes[0].legend(loc="best", fontsize=8, ncol=2)
 fig.suptitle("CCR cap sensitivity — same 7 towns, baseline scenario, constrained to county forecast",
              y=1.00)
 fig.tight_layout()
 plt.show()
 
-# Tabular comparison at 2047
 end_compare = pd.DataFrame({
-    "legacy_2047": town_indexed_legacy.loc[SELECTED_TOWNS, END_YEAR_TOWN].round(1),
-    "production_2047": town_indexed.loc[SELECTED_TOWNS, END_YEAR_TOWN].round(1),
+    "legacy_end": town_indexed_legacy.loc[SELECTED_TOWNS, END_YEAR_TOWN].round(1),
+    "production_end": town_indexed.loc[SELECTED_TOWNS, END_YEAR_TOWN].round(1),
 })
-end_compare["change_in_endpoint"] = (end_compare["production_2047"] - end_compare["legacy_2047"]).round(1)
-print(f"\\n{END_YEAR_TOWN} indexed values (2022 = 100), selected towns:")
+end_compare["change_in_endpoint"] = (end_compare["production_end"] - end_compare["legacy_end"]).round(1)
+print(f"\\n{END_YEAR_TOWN} indexed values ({LAUNCH_YEAR_TOWN} = 100), selected towns:")
 print(end_compare.to_string())
-print(f"\\nThe production cap pulls extreme legacy projections back toward the")
-print(f"county trend (≈ 80, since the county declines ~20%). Towns that look")
-print(f"qualitatively different from neighbors under the legacy cap are typically")
-print(f"the result of ACS sampling noise compounded over 5 steps, not real")
-print(f"demographic divergence we can validate.")
+print(f"\\ncounty at {END_YEAR_TOWN}: {county_indexed.loc[END_YEAR_TOWN]:.1f}")
 """),
     # ---------------------------------------------------------------
     md("""
-## 6. Per-town summary: 2022 → 2047 baseline
+## 6. Per-town summary: launch year → end year, baseline
 """),
     code("""
-y_base = BASE_YEAR_TOWN
-y_end  = END_YEAR_TOWN
+baseline = town_forecasts[town_forecasts["scenario"] == "baseline"]
+totals_baseline = baseline.groupby(["geoid", "geography", "year"])["population"].sum().reset_index()
 summary = totals_baseline.pivot_table(index=["geoid", "geography"], columns="year", values="population")
-summary["pct_change"] = 100 * (summary[y_end] / summary[y_base] - 1)
-summary = summary[[y_base, y_end, "pct_change"]].sort_values("pct_change")
-print(f"Town summary {y_base} → {y_end} (baseline scenario):")
+summary["pct_change"] = 100 * (summary[END_YEAR_TOWN] / summary[LAUNCH_YEAR_TOWN] - 1)
+summary = summary[[LAUNCH_YEAR_TOWN, END_YEAR_TOWN, "pct_change"]].sort_values("pct_change")
+print(f"Town summary {LAUNCH_YEAR_TOWN} → {END_YEAR_TOWN} (baseline scenario):")
 print(summary.to_string(float_format=lambda x: f'{x:.1f}'))
 """),
     # ---------------------------------------------------------------
     md("""
-## 7. Scenario spread — top 5 and bottom 5 towns
+## 7. Scenario spread by town
 """),
     code("""
-scen_2047 = (
+scen_end = (
     town_forecasts[town_forecasts["year"] == END_YEAR_TOWN]
     .groupby(["geoid", "geography", "scenario"])["population"].sum().reset_index()
 )
-spread = scen_2047.pivot_table(index=["geoid", "geography"], columns="scenario", values="population")
+spread = scen_end.pivot_table(index=["geoid", "geography"], columns="scenario", values="population")
 spread["range_pct"] = 100 * (spread["high"] - spread["low"]) / spread["baseline"]
 print(f"{END_YEAR_TOWN} populations by scenario, per town:")
 print(spread.sort_values("baseline", ascending=False)
@@ -948,33 +962,32 @@ print(spread.sort_values("baseline", ascending=False)
 """),
     code("""
 def qa(town_forecasts: pd.DataFrame, county_targets: pd.DataFrame) -> None:
-    # All 17 towns × 3 scenarios × 6 years × 2 sexes × 18 bands = 11,016
-    assert len(town_forecasts) == 17 * 3 * 6 * 2 * 18, \
-        f"unexpected size {len(town_forecasts)}"
-    # Towns covered.
+    n_years = len(constraint_years) + 1
+    assert len(town_forecasts) == 17 * 3 * n_years * 2 * 18, f"unexpected size {len(town_forecasts)}"
     assert town_forecasts["geoid"].nunique() == 17
-    # Constrained-year sums match county forecast targets (within float
-    # tolerance) — but constrained_year rows are those with
-    # constraint_applied=True.
+    assert sorted(town_forecasts["year"].unique()) == [LAUNCH_YEAR_TOWN] + constraint_years
+    assert (town_forecasts["population"].astype(float) >= 0).all()
+    assert not town_forecasts.duplicated(["geoid", "year", "scenario", "sex", "age_band_start"]).any()
+    # Every forecast year, every scenario: towns sum to the county forecast.
     for scen in SCENARIOS:
-        for year in constraint_years:
-            town_sum = float(
-                town_forecasts[
-                    (town_forecasts["scenario"] == scen)
-                    & (town_forecasts["year"] == year)
-                    & (town_forecasts["constraint_applied"])
-                ]["population"].sum()
-            )
-            target = float(
-                county_targets[
-                    (county_targets["scenario"] == scen)
-                    & (county_targets["year"] == year)
-                ]["population"].iloc[0]
-            )
+        for year in [LAUNCH_YEAR_TOWN] + constraint_years:
+            town_sum = float(town_forecasts[(town_forecasts["scenario"] == scen)
+                                            & (town_forecasts["year"] == year)]["population"].sum())
+            target = float(county_targets[(county_targets["scenario"] == scen)
+                                          & (county_targets["year"] == year)]["population"].iloc[0])
             assert abs(town_sum - target) / target < 1e-9, \
                 f"constraint violated for {scen}/{year}: {town_sum} vs {target}"
+    # Launch year: every town equals its published total, in every scenario.
+    published = pep_towns[pep_towns["year"] == LAUNCH_YEAR_TOWN].set_index("geoid")["population"].astype(float)
+    at_launch = (town_forecasts[town_forecasts["year"] == LAUNCH_YEAR_TOWN]
+                 .groupby(["scenario", "geoid"])["population"].sum().astype(float))
+    for scen in SCENARIOS:
+        assert np.allclose(at_launch.loc[scen].reindex(published.index), published, atol=1e-4), \
+            f"launch-year town totals miss the published totals ({scen})"
     print("OK — all QA checks pass.")
 
+check_town_launch_foots(town_launch, parent_agesex)
+assert set(town_launch["value_status"]) == {"estimated"}
 qa(town_forecasts, wash_county)
 """),
     # ---------------------------------------------------------------
@@ -985,46 +998,39 @@ qa(town_forecasts, wash_county)
 out_path = DATA_INTERIM / "town_forecasts.parquet"
 town_forecasts.to_parquet(out_path, index=False)
 print(f"wrote {out_path}  ({len(town_forecasts):,} rows)")
+for name, frame in (("town_launch_population", town_launch), ("town_launch_summary", launch_tbl)):
+    path = DATA_INTERIM / f"{name}.parquet"
+    frame.to_parquet(path, index=False)
+    print(f"wrote {path}  ({len(frame):,} rows)")
 """),
     # ---------------------------------------------------------------
     md("""
 ## Notes and caveats
 
-- **Town-level projections are for insight, not prediction.**
-  Hamilton-Perry extrapolates one pair of ACS vintages forward 25 years.
-  At the town level this amplifies (a) ACS sampling noise — MOEs in
-  small towns rival their populations — and (b) any short-window trend
-  the two vintages happened to capture (e.g., COVID-era rural
-  in-migration). The county-level total comes from the cohort-component
-  engine (Notebook 08); we trust that. The town-level disaggregation is
-  best read as a directional answer to "which parts of the county are
-  growing or declining," not as a numeric forecast.
-- **CCR cap** is set tight at (0.85, 1.20) per 5-year step (production)
-  to mitigate the noise-amplification problem (section 5c shows the
-  legacy-default (0.5, 2.0) comparison). Even the tight cap allows
-  compound divergence up to (0.44, 2.49) over the 5-step horizon —
-  enough room for the south-vs-north pattern but not for individual
-  small towns to run away.
-- **5-year cadence** is built into Hamilton-Perry — town projections only
-  exist at 2022, 2027, 2032, ... The county forecast (annual) is sampled
-  at those years for the constraint. Section 5b interpolates between
-  endpoints linearly with annual rescaling to the county total.
-- **Constant CCRs** assume the 2017→2022 cohort dynamics persist through
-  2047. For some towns this carries pandemic-era shocks forward.
-- **Pro-rata only adjusts level**, not age × sex structure. If a town's
-  pyramid is unusual relative to the county and the county forecast
-  expects different aging dynamics, the town's structure won't shift
-  to match. IPF would handle that; not built in v1.
-- **CWR is held constant** — same fertility schedule throughout the
-  projection horizon. Scenario knobs from Notebook 08 do not propagate
-  to town-level CWR; only via the pro-rata level adjustment.
-
-## Next steps
-
-- **Phase 5** — reporting: charts, tables, data dictionary, exports.
-- **Refinement** (later): IPF to match county age × sex marginals as
-  well as totals; town-level cohort-component for towns where local
-  components data exists (e.g., NYSDOH births by sub-county place).
+- **Launch-year town totals are published; launch-year town age × sex
+  is estimated.** Each town's total is the Census Bureau's estimate, and
+  the towns sum to the county's published age × sex population. How a
+  town's total splits by age and sex is ours: an ACS structure centered
+  three years earlier, blended toward the county, aged forward, and
+  fitted. Against the 2020 Census this approach put about 7% of a town's
+  population in the wrong sex × age cell (Notebook 13 §7).
+- **Town-level projections are for insight, not prediction.** After the
+  launch year, Hamilton-Perry extrapolates ACS-based cohort change
+  ratios for 25 years. The county-level total comes from the
+  cohort-component engine (Notebook 08); we trust that. The town-level
+  disaggregation is best read as a directional answer to "which parts
+  of the county are growing or declining."
+- **CCR cap** is set tight at (0.85, 1.20) per 5-year step to limit
+  noise amplification (§5c shows the wide-cap comparison).
+- **5-year cadence** is built into Hamilton-Perry — town projections
+  exist at the launch year and every fifth year after it. §5b
+  interpolates between endpoints linearly with annual rescaling to the
+  county total.
+- **Constant CCRs** assume the cohort dynamics observed across the ACS
+  vintages persist through the horizon.
+- **CWR is held constant** — the same child-woman ratio throughout the
+  horizon. Scenario differences reach the towns only through the IPF
+  constraint to the county forecast.
 """),
 ]
 

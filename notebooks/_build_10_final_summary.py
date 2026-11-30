@@ -401,10 +401,19 @@ twn_totals = (
     twn_base.groupby(["geoid", "geography", "year"])["population"].sum().reset_index()
 )
 piv = twn_totals.pivot_table(index="geography", columns="year", values="population").round(0).astype(int)
-piv["pct_change_22_47"] = (100 * (piv[2047] / piv[2022] - 1)).round(1)
-piv = piv.sort_values("pct_change_22_47")
-print("Town summary — 2022 → 2047 baseline:")
+TOWN_BASE_YEAR, TOWN_END_YEAR = int(twn_totals["year"].min()), int(twn_totals["year"].max())
+piv["pct_change"] = (100 * (piv[TOWN_END_YEAR] / piv[TOWN_BASE_YEAR] - 1)).round(1)
+piv = piv.sort_values("pct_change")
+print(f"Town summary — {TOWN_BASE_YEAR} → {TOWN_END_YEAR} baseline "
+      f"({TOWN_BASE_YEAR} totals are the Census Bureau's published town estimates):")
 print(piv.to_string())
+town_launch = pd.read_parquet(DATA_INTERIM / "town_launch_summary.parquet")
+print()
+print(f"Town launch status: {sorted(town_launch['value_status'].unique())} — "
+      f"{town_launch['method'].iloc[0]}")
+flagged = town_launch[town_launch["notes"].str.contains("Caution")]
+for _, r in flagged.iterrows():
+    print(f"  flagged: {r['geoid']} {r['geography']} — {r['notes'].split('Caution: ')[1]}")
 """),
     # ---------------------------------------------------------------
     code("""
@@ -412,12 +421,13 @@ fig, ax = plt.subplots(figsize=(12, 6))
 for geoid, g in twn_totals.groupby("geoid"):
     g = g.sort_values("year")
     name = g["geography"].iloc[0]
-    pct = float(piv.loc[name, "pct_change_22_47"])
+    pct = float(piv.loc[name, "pct_change"])
     color = "C3" if pct < -50 else "C1" if pct < -20 else "C2" if pct > 0 else "C0"
     ax.plot(g["year"], g["population"], marker="o", markersize=3, linewidth=1.2,
             color=color, alpha=0.75, label=f"{name} ({pct:+.0f}%)")
 ax.set_xlabel("year"); ax.set_ylabel("population")
-ax.set_title("Washington County towns — baseline trajectory, color-coded by 2022-2047 change")
+ax.set_title(f"Washington County towns — baseline trajectory, color-coded by "
+             f"{TOWN_BASE_YEAR}-{TOWN_END_YEAR} change")
 ax.grid(True, alpha=0.3)
 ax.legend(loc="center left", bbox_to_anchor=(1.0, 0.5), fontsize=8)
 fig.tight_layout()
@@ -429,7 +439,7 @@ plt.show()
 """),
     code("""
 shares = []
-for year in (2022, 2047):
+for year in (TOWN_BASE_YEAR, TOWN_END_YEAR):
     yr = twn_totals[twn_totals["year"] == year].copy()
     county_total = yr["population"].sum()
     yr["share_pct"] = 100 * yr["population"] / county_total
@@ -437,8 +447,8 @@ for year in (2022, 2047):
     shares.append(yr)
 shares_df = pd.concat(shares, ignore_index=True)
 share_piv = shares_df.pivot_table(index="geography", columns="year", values="share_pct").round(2)
-share_piv["delta_pp"] = (share_piv[2047] - share_piv[2022]).round(2)
-print("Town share of county pop (%) — 2022 vs 2047:")
+share_piv["delta_pp"] = (share_piv[TOWN_END_YEAR] - share_piv[TOWN_BASE_YEAR]).round(2)
+print(f"Town share of county pop (%) — {TOWN_BASE_YEAR} vs {TOWN_END_YEAR}:")
 print(share_piv.sort_values("delta_pp", ascending=False).to_string())
 """),
     # ---------------------------------------------------------------
@@ -569,6 +579,8 @@ for name, p in paths.items():
 | `summary_headline.csv`           | One-row-per-scenario county totals at key years |
 | `washington_history.csv`         | Reconciled annual pop 2000-latest      |
 | `launch_summary.csv`             | Launch-year total per county + provenance |
+| `town_launch_summary.csv`        | Launch-year total per town + provenance |
+| `town_launch_population.csv`     | Launch-year age-band × sex per town + per-row provenance |
 | `launch_population.csv`          | Launch-year age × sex per cohort county + provenance |
 | `launch_component_coverage.csv`  | Latest published year of each component of change |
 | `washington_components.csv`      | Births / deaths / migration history    |
@@ -594,7 +606,7 @@ column in every `data_interim/` and `data_final/` artifact.
 - 06: survival rates
 - 07: net migration rates
 - 08: county forecast (cohort-component, 6 counties × 3 scenarios)
-- 09: town forecast (Hamilton-Perry + pro-rata, 17 Washington MCDs)
+- 09: town forecast (launch from published town totals + Hamilton-Perry + IPF, 17 Washington MCDs)
 - 10: this notebook
 """),
 ]

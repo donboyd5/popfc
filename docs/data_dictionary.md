@@ -78,11 +78,12 @@ Census PEP components of change in long form.
 
 Coverage: 14,742 rows (2010-2025).
 
-### `county_agesex_1990_2024.parquet` (Notebook 03) — AGESEX_LONG_COLUMNS
+### `county_agesex.parquet` (Notebook 03) — AGESEX_LONG_COLUMNS
 
 Single-year-of-age × sex × year population, stitched across CDC
-Bridged-Race (Washington 1990-2020) and Census SYA (all NY counties
-2020-2024).
+Bridged-Race (Washington 1990-2020) and Census SYA (all NY counties,
+2020 through the latest vintage year — 2025 under Vintage 2025). Named
+`county_agesex_1990_2024.parquet` before 2026-11-30.
 
 | Column           | Type           | Description |
 |------------------|----------------|-------------|
@@ -100,7 +101,7 @@ Bridged-Race (Washington 1990-2020) and Census SYA (all NY counties
 | `vintage`        | string         | Source-specific tag |
 | `notes`          | string         |             |
 
-Coverage: 69,316 rows.
+Coverage: 79,980 rows under Vintage 2025.
 
 ### `life_tables.parquet` (Notebook 04) — LIFE_TABLE_COLUMNS
 
@@ -196,14 +197,69 @@ Single-year-of-age cohort-component projections for cohort counties.
 |-----------------------|-----------------|-------------|
 | `geoid`               | string          | 5-char FIPS |
 | `geography`           | string          | Name |
-| `year`                | Int64           | Calendar year (2024-2050) |
+| `year`                | Int64           | Calendar year (launch year-2050; launch year is 2025 under Vintage 2025) |
 | `sex`                 | string          | `M` / `F` |
 | `age`                 | Int64           | 0-85 (top-coded at 85) |
 | `population`          | nullable Float64 | Projected pop |
 | `scenario`            | string          | `baseline` / `low` / `high` |
 | `projection_vintage`  | string          | Tag identifying the engine run (e.g., `engine_v1_asfr_x1.0_netmig_x1.0`) |
 
-Coverage: 83,592 rows (6 counties × 3 scenarios × 27 years × 2 sexes × 86 ages).
+Coverage: 80,496 rows (6 counties × 3 scenarios × 26 years × 2 sexes × 86 ages).
+The launch-year rows equal `launch_population.parquet` for the same counties.
+
+### `launch_population.parquet` (Notebook 08) — LAUNCH_POPULATION_COLUMNS
+
+Launch-year age × sex population for all 62 NY counties, built by
+`popfc.launch.build_launch_population`. The launch year is the latest
+year with a published county total; each county sums to that total.
+
+| Column            | Type             | Description |
+|-------------------|------------------|-------------|
+| `state_fips`, `county_fips`, `geoid`, `geography` | string | Standard identifiers |
+| `year`            | Int64            | Launch year (July 1) |
+| `sex`             | string           | `M` / `F` |
+| `age`             | Int64            | 0-85 (top-coded at 85) |
+| `age_top_coded`   | bool             | True only for the 85+ row |
+| `population`      | nullable Float64 | The value the forecast launches from |
+| `value_status`    | string           | `observed` (published detail, unchanged) / `controlled` (published detail scaled to a newer published total) / `estimated` (older detail aged forward by the engine, then scaled) |
+| `method`          | string           | `published_detail` / `published_detail_scaled_to_total` / `aged_forward_<n>yr_scaled_to_total` |
+| `raw_population`  | nullable Float64 | Value before scaling to the control total |
+| `control_factor`  | float            | `control_total / sum(raw_population)` for the county; exactly 1.0 when observed |
+| `control_total`   | float            | Published county total the detail sums to |
+| `control_source`, `control_vintage` | string | Where the total came from (e.g., `census_pep`, `v2025`) |
+| `detail_year`     | Int64            | Year of the published detail we started from |
+| `detail_source`, `detail_vintage` | string | Where the detail came from (e.g., `census_sya`, `sya_v2025`) |
+| `source`, `vintage` | string         | The detail's source/vintage when observed; `popfc_launch` and `<detail vintage>+<control vintage>` otherwise |
+| `notes`           | string           | Plain-language account of how we built the row, including the rates used for any ageing step |
+
+Coverage: 10,664 rows (62 counties × 2 sexes × 86 ages). Under Vintage
+2025 every county is `observed`.
+
+### `launch_summary.parquet` (Notebook 08) — LAUNCH_SUMMARY_COLUMNS
+
+One row per county: `geoid`, `geography`, `year`, `population` (launch
+total), `value_status`, `method`, `raw_total` (sum before scaling),
+`control_total`, `control_factor`, `control_source`, `control_vintage`,
+`detail_year`, `detail_source`, `detail_vintage`, `notes`. 62 rows.
+
+### `launch_component_coverage.parquet` (Notebook 08) — COMPONENT_COVERAGE_COLUMNS
+
+Latest published year of each component of change, one row per
+(county, measure, source).
+
+| Column               | Description |
+|----------------------|-------------|
+| `geoid`, `geography` | County (plus the state row `36000`) |
+| `measure`            | `births` / `deaths` / `domestic_mig` / `international_mig` / `net_mig` |
+| `source`             | `census_pep` / `nysdoh_vital` |
+| `vintage`            | Vintage of the latest published year |
+| `latest_year`        | Latest year that source publishes for the measure |
+| `launch_year`        | Forecast launch year |
+| `covers_launch_year` | True if `latest_year >= launch_year` |
+| `launch_value`       | Published value for the year ending at the launch date (null if not covered) |
+
+Under Vintage 2025 every Census PEP component covers 2025. NYSDOH
+births stop at 2023 and NYSDOH deaths at 2021.
 
 ### `town_forecasts.parquet` (Notebook 09) — HP_PROJECTION_COLUMNS + 2 cols
 
@@ -241,8 +297,14 @@ One row per scenario.
 | Column                  | Description |
 |-------------------------|-------------|
 | `scenario`              | `baseline` / `low` / `high` |
-| `2024`, `2030`, `2040`, `2050` | Washington County total population at each key year |
-| `pct_change_2024_2050`  | Percentage change |
+| `<launch year>`, `2030`, `2040`, `2050` | Washington County total population at each key year (launch year is 2025 under Vintage 2025) |
+| `pct_change_<launch year>_2050`  | Percentage change |
+
+### `launch_summary.csv`, `launch_population.csv`, `launch_component_coverage.csv`
+
+CSV copies of the three launch parquets described under `data_interim/`.
+`launch_summary.csv` covers all 62 NY counties; the other two cover
+Washington and the five validation counties.
 
 ### `washington_history.csv`
 

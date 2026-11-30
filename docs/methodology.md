@@ -190,6 +190,64 @@ old multiplicative approach (~8,300 persons spread at 2050 vs ~1,700)
 observed 5-year migration window from now to 2050?" "What if it matched
 its best?" These are grounded counterfactuals.
 
+### Launch year and launch population — latest published total, with provenance
+
+**Rule.** The forecast launches from the **latest year for which the
+Census Bureau has published a county total** (`population_reconciled`),
+and the launch population sums to that published total for every
+county. Nothing in the pipeline hard-codes the year: Notebook 08 reads
+it from the data. Under Vintage 2025 the launch year is 2025.
+
+**Why a rule is needed.** The Census Bureau posts each vintage's county
+totals (and components of change) in March and the matching
+single-year-of-age × sex detail in June. For about three months the
+newest total is a year ahead of the newest detail. The Bureau also
+revises earlier years with every vintage, so detail from an older
+vintage does not sum to the newer vintage's total.
+
+**What `popfc.launch` does**, per county:
+
+| `value_status` | When | What we do |
+|---|---|---|
+| `observed` | Published detail exists for the launch year and sums to the published total | Use it unchanged (`control_factor` = 1) |
+| `controlled` | Published detail exists for the launch year but sums to a different total | Scale every cell by one factor so it sums to the published total |
+| `estimated` | No published detail for the launch year | Age the latest published detail forward with the cohort-component engine (same survival, fertility, and migration rates as the forecast), then scale to the published total |
+
+In every case the county **total** is the Census Bureau's number; only
+the age × sex split can be ours. Scaling is uniform across age and sex
+because the published totals carry no age or sex split.
+
+**Provenance.** Each row of `launch_population.parquet` carries the
+value the forecast uses, the value before scaling, the scaling factor,
+the control total with its source and vintage, the year, source, and
+vintage of the detail we started from, and a plain-language note that
+names the rates used for any ageing step.
+
+**Components of change.** `component_coverage` lists the latest
+published year of births, deaths, and domestic/international migration
+per county and source. Census PEP publishes components in the same file
+as the totals, so they reach the launch year whenever the total does;
+Notebook 08 stops if they do not, because no fill-in estimate for a
+missing county component exists yet. NYSDOH vital statistics lag (births
+through 2023, deaths through 2021 as of 2026-11-30) and serve only as a
+cross-check.
+
+**How good is an `estimated` launch population?** Notebook 13 tests it
+on real data: it builds the 2025 launch population from Vintage 2024
+detail and the Vintage 2025 total, then compares it with the Vintage
+2025 detail the Census Bureau later published.
+
+| Share of population in the wrong age × sex cell | All 62 NY counties | Washington |
+|---|---|---|
+| `estimated` (aged forward, scaled) | 2.0% | 2.2% |
+| Not aged, scaled to the new total | 2.5% | 3.3% |
+| Benchmark: the Census Bureau's own revision of the 2024 structure, Vintage 2024 → 2025 | 2.0% | 1.7% |
+
+Ageing forward beats not ageing in 60 of 62 counties, and the fill-in
+error is about the size of the Census Bureau's own vintage-to-vintage
+revision. An `estimated` launch is usable for the spring window; rerun
+the forecast when the detail arrives.
+
 ### Survival rates from life tables
 
 A period life table gives the mortality experience of a real population
@@ -424,7 +482,8 @@ post-COVID period mortality.
 
 **Why the forecast still uses NY NVSR 2022 as the default**:
 
-- **Period match.** Our forecast base year is 2024. NVSR 2022 is the
+- **Period match.** Our forecast launch year is 2025 (2024 when we
+  made this choice). NVSR 2022 is the
   closest period available; USALEEP 2010-2015 predates COVID, so
   applying it as-is would understate current mortality.
 - **Granularity.** USALEEP publishes 11 abridged age bands (Under 1,

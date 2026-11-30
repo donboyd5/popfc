@@ -96,8 +96,8 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
   Details: `docs/changelog.md` and `docs/methodology.md` §"Launch year
   and launch population". The headline numbers lower in this file are
   the superseded 2024-launch figures.
-- **Done 2026-11-30 on `feat/component-fill` (pushed, awaiting
-  go-ahead to merge to `main`):** county components of change run
+- **Done 2026-11-30 on `feat/component-fill` (merged to `main`
+  `9c2eba3`):** county components of change run
   through the launch year with a status on every value
   (`build_component_history`, `launch_components.parquet`). A missing
   year is filled, not fatal: births and deaths carried forward, net
@@ -105,14 +105,28 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
   standing goal's "fill in components" means **county** components.
   Under Vintage 2025 nothing is filled and forecasts are unchanged.
   Notebook 13 §6 audits the fill-in. **232 tests pass.**
+- **Done 2026-11-30 on `feat/town-launch-2025` (pushed, awaiting
+  go-ahead to merge to `main`):** towns launch from **2025** (published
+  town totals) and run to 2050, via `popfc.launch_towns`. Launch split
+  = ACS 2020-2024 structure, blended toward the county (`K = 8000`),
+  aged three years, fitted to published town totals and the county's
+  published age × sex. The blend was added beyond the approved plan on
+  the evidence of a 2020 Census back-test (7.2% misplaced vs 10.3%
+  without it); the user has been told and can turn it off with
+  `STRUCTURE_SHRINK_K = 0`. Waiting for ACS 2021-2025 was the wrong
+  plan: it centers on 2023 and never reaches the launch year.
+  **249 tests pass.** Details: `docs/changelog.md`, `docs/methodology.md`
+  §"Town launch population".
+- **Open issues from that work:** #27 (prison towns: Fort Ann's age ×
+  sex split is unreliable after a 2024 prison closure) and #28 (the CCR
+  cap floors survival at the oldest ages).
 - **`feat/yearly-component-tables`** is merged up to `main` at
-  `5ad82e2` (before the launch merge) and parked. It still hard-codes
-  `BASE_YEAR = 2024`.
-- **Next steps, in order:** (1) merge `feat/component-fill` to `main`
-  on the user's go-ahead; (2) town rerun, launching from the latest PEP
-  town totals, when ACS 2021-2025 lands; (3) a backtest, so later
-  method changes have a yardstick; (4) finish or drop the yearly
-  component tables.
+  `5ad82e2` (before the launch merges) and parked. It still hard-codes
+  `BASE_YEAR = 2024` and assumes town years 2022-2047.
+- **Next steps, in order:** (1) merge `feat/town-launch-2025` to `main`
+  on the user's go-ahead; (2) group-quarters handling for towns (#27);
+  (3) a backtest of the county forecast, so later method changes have a
+  yardstick; (4) finish or drop the yearly component tables.
 
 **Where things stood on 2026-05-29:** Phases 1–5 plus the full post-review program are
 complete and merged to `main`. Since the V2025 data refresh the project
@@ -483,9 +497,10 @@ Copy-paste into a new session to continue:
 > run-all` in ~45s. The forecast launches from **2025**, the latest year with a
 > published county total, footed to that total by `popfc.launch` (on `main`
 > since 2026-11-30); Washington baseline 2050 is **48,298** (−18.6% from 59,353
-> in 2025); 222 tests on `main`. Branch `feat/component-fill` (2026-11-30;
-> check whether it has merged) adds county components of change through the
-> launch year with fill-in and provenance; **232 tests pass** there.
+> in 2025). County components of change are filled and labeled through the
+> launch year (232 tests on `main`). Branch `feat/town-launch-2025`
+> (2026-11-30; check whether it has merged) launches the **towns** from the
+> published 2025 town totals and runs them to 2050; **249 tests pass** there.
 >
 > **Where to find current state:** `docs/changelog.md` is the canonical
 > "what we did recently" record (newest first) — read it for the latest
@@ -507,7 +522,8 @@ Copy-paste into a new session to continue:
 > - `data_interim/launch_population.parquet` — launch-year age × sex, 62 counties, per-row provenance
 > - `data_interim/launch_components.parquet` — births, deaths, migration by county and year through the launch year, each value observed / controlled / estimated (`feat/component-fill`)
 > - `data_interim/county_forecasts_components.parquet` — domestic/international component scenarios (Batch 4b)
-> - `data_interim/town_forecasts.parquet`   — 17 Washington towns × 3 scenarios × 6 yrs × age-band × sex (v3: PEP-rescaled base + CCR/CWR shrinkage + IPF)
+> - `data_interim/town_forecasts.parquet`   — 17 Washington towns × 3 scenarios × 6 yrs (2025-2050) × age-band × sex (v4: launch from published town totals + structure blend + CCR/CWR shrinkage + IPF)
+> - `data_interim/town_launch_population.parquet` — town launch-year age-band × sex with per-row provenance
 > - `data_final/*` — clean CSV + parquet exports for downstream use
 > - Notebooks: 01-10 forecast pipeline; 11 rural-town descriptive analysis; 12 town-forecast diagnostic/audit; 13 launch fill-in audit
 >
@@ -519,11 +535,11 @@ Copy-paste into a new session to continue:
 > - The legacy R/Quarto project was deleted in Phase 5; `docs/r_reference/` retains its prose for reference only.
 >
 > **What I want to do this session:** [fill in]. Current live thread (2026-11-30):
-> the county forecast launches from 2025 with footing and provenance, and
-> county components of change are filled and labeled through the launch year
-> (`feat/component-fill`). Next: bring the **towns** onto the same latest-data
-> basis when ACS 2021-2025 lands. Still open from 2026-05-29: a **new approach
-> to the town forecasts**. For
+> county and towns both launch from 2025 with footing and provenance, and
+> county components of change are filled and labeled through the launch year.
+> Next: group-quarters handling for towns (issue #27; Fort Ann), then a
+> county backtest. Still open from 2026-05-29: a **new approach to the town
+> forecasts**. For
 > new analyses, add a new notebook (`notebooks/NN_<name>.ipynb` + companion
 > `_build_NN_*.py`) rather than modifying existing ones; cut a `feat/<descriptive>`
 > branch from main before writing code.

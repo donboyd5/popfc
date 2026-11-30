@@ -11,7 +11,97 @@ the substantive changes. Entries are newest first.
 
 ---
 
-## 2026-11-30 — `feat/component-fill` (pushed, not yet merged to main)
+## 2026-11-30 — `feat/town-launch-2025` (pushed, not yet merged to main)
+
+The **town forecast now launches from 2025**, the latest year with a
+published total for every town, and runs to 2050 (was 2022 → 2047).
+The earlier plan to "rerun towns when ACS 2021-2025 lands" was wrong:
+that ACS will be centered on 2023 and never reaches the launch year.
+The Census Bureau publishes town totals every year (through 2025 in
+`sub-est2025.csv`); only the town age × sex detail stops at the ACS
+center year, 2022.
+
+**New module `popfc.launch_towns`:**
+
+- `build_town_launch_population()` — starts from the ACS 2020-2024
+  structure (centered 2022), moves it three fifths of the way to the
+  town model's 2027 projection, then fits all towns together (two-way
+  IPF) so each town sums to its published 2025 total and the 17 towns
+  sum to the county's published 2025 age × sex population. Every value
+  is `estimated` and carries its pre-fit value, control total, and
+  sources. A town whose published total is more than 10% from its
+  pre-fit total gets a caution in `notes`.
+- `town_launch_summary()`, `check_town_launch_foots()`.
+
+**New in `popfc.models.hamilton_perry`:**
+`shrink_structure_toward_parent()` (blend a town's age × sex shares
+toward the county's, `w = P / (P + K)`) and
+`single_year_to_five_year_bands()`.
+
+**Method change beyond the launch rule (flagged to the user):** the
+base structure is blended toward the county structure with `K = 8000`
+before ageing. This was not in the approved plan; the 2020 Census
+back-test showed it matters. Set `STRUCTURE_SHRINK_K = 0` in Notebook 09
+to turn it off.
+
+**Data:** decennial 2010 and 2020 town age × sex counts (table P12)
+for every NY county subdivision: `download_decennial_subcounty_agesex`,
+`load_decennial_subcounty_agesex`,
+`data_interim/subcounty_decennial_agesex.parquet` (sums equal the
+published town totals for all 2,046 town-years).
+
+**Audit (Notebook 13 §7), share of population in the wrong sex × age
+cell.** Test A: Washington's towns, ACS centered 2017 → 2020 Census,
+built the way Notebook 09 builds 2025.
+
+| Candidate | All 17 towns | Worst town |
+|---|---|---|
+| Production: blended, aged 3 years | 7.2% | 14.0% |
+| Blended, not aged | 7.4% | 14.3% |
+| Town ACS only, aged 3 years (the approved plan) | 10.3% | 17.9% |
+| Town ACS only, not aged | 13.1% | 22.0% |
+| County structure only | 7.9% | 23.0% |
+| Reference: same-year ACS (2018-2022), town only | 15.2% | 26.3% |
+
+Ageing beats not ageing in 17 of 17 towns; blending beats not blending
+in 15 of 17. Test B: about 1,000 NY towns outside New York City, 2010
+and 2020 censuses: `K = 8000` beats the town's ACS alone and the county
+structure alone in all four tests (towns under 15,000: 12.7% unblended,
+7.8% at K = 8000, 9.2% county only).
+
+**Result (baseline, 2025 → 2050):** launch-year town totals equal the
+published estimates. 16 of 17 towns decline, from Easton (−30%) to Fort
+Edward (−10%); Whitehall grows (+9%). The blend changes some towns a
+lot: without it Whitehall is +26%, Dresden −50%, Jackson −34%, Putnam
+−37% (with it: +9%, −29%, −20%, −26%). County forecasts are unchanged.
+
+**Known weaknesses, filed as issues:**
+
+- **#27 — prison towns.** Fort Ann's published total fell from 5,530
+  (2022) to 4,247 (2025) when a state prison closed. The fit spreads
+  that loss across all of Fort Ann's ages; it belonged to working-age
+  men. The blend also hurts Fort Ann (13.5% vs 8.1% in Test A). Fort
+  Ann's total is published; its age × sex split is the least reliable.
+- **#28 — the CCR cap floors survival at the oldest ages.** Pre-existing.
+  The town model keeps too many people 85+ alive; the county constraint
+  removes them again in every town, so forecasts are close to
+  unaffected, but pre-fit values at 85+ are overstated by about 50%.
+
+**Pipeline:** Notebook 09 rewritten around `launch_and_project` and
+`constrain_to_county`; writes `town_launch_population` and
+`town_launch_summary`; asserts every town equals its published total at
+launch. Notebooks 10 and 12 read town years from the data. Two town
+launch CSVs join `data_final/`. `data_raw/MANIFEST.toml` regenerated
+(127 files).
+
+**Tests:** 249 pass (17 new).
+
+**Not done:** the four yearly-table CSVs from the parked
+`feat/yearly-component-tables` branch still predate all of this.
+
+---
+
+## 2026-11-30 — `feat/component-fill` (merged to main `9c2eba3`)
 
 County **components of change** (births, deaths, migration) now run
 through the launch year for every county, each value labeled, and the

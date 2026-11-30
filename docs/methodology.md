@@ -648,6 +648,63 @@ v2, not authoritative. The remaining structural improvement
 (Notebook-12 recommendation #2 — extend IPF to county age × sex row
 marginals, not just totals) is deferred.
 
+### Town launch population — published totals, estimated split (v4)
+
+Towns launch from the same year as the county: the latest year with a
+published total (2025 under Vintage 2025). The Census Bureau publishes
+a July 1 total for every town every year. It publishes no town age × sex
+detail; the only source is the ACS 5-year file, centered two years
+before its last year (2022 for ACS 2020-2024). A newer ACS never closes
+the gap. So the town launch population is always an estimate, built by
+`popfc.launch_towns.build_town_launch_population` to agree with
+everything that is published:
+
+1. **Start** from each town's ACS age × sex structure, scaled to the
+   town's published total for the ACS center year.
+2. **Blend** the town's age × sex shares toward the county's:
+   `share = w · share_town + (1 − w) · share_county`, `w = P / (P + 8000)`.
+   Kingsbury (12,800) keeps about 60% of its own structure; a town of
+   1,000 keeps about 11%.
+3. **Age forward**: move the structure toward the town model's next
+   5-year projection by the share of the step that has elapsed (three
+   fifths, for 2022 → 2025).
+4. **Fit** all towns together by two-way iterative proportional
+   fitting, so each town sums to its published launch-year total and
+   the towns sum to the county's launch-year population in every sex ×
+   age band. (The 17 published town totals sum exactly to the published
+   county total.)
+
+Every value is `estimated`. Each row of `town_launch_population.parquet`
+carries the pre-fit value, the published town total and its vintage, the
+ACS vintage, and a plain-language note. A town whose published total is
+more than 10% from its pre-fit total gets a caution in the note.
+
+**Why blend.** A town's ACS age detail is a small sample. Notebook 13 §7
+tests the launch against the 2010 and 2020 censuses, which count every
+town by age and sex. For Washington's towns, ACS centered 2017 → 2020
+Census, the share of population in the wrong sex × age cell was 13.1%
+for the un-aged ACS structure, 10.3% aged, 7.2% blended and aged, and
+7.9% using the county's structure for every town. Even an ACS centered
+on the census year scored 15.2%. Across about 1,000 NY towns and both
+censuses, `K = 8000` beat both extremes in every test; the gain is
+largest for towns under 10,000 and vanishes above 50,000.
+
+**Where it is weak.**
+
+- **Prison towns (issue #27).** Fort Ann's published total fell 23%
+  between 2022 and 2025 when a state prison closed. The fit spreads the
+  loss over all of Fort Ann's ages; it belonged to working-age men. The
+  blend also makes Fort Ann worse (13.5% vs 8.1% against the 2020
+  Census), because its real structure is far from the county's.
+- **Ages 85+ before the fit (issue #28).** The CCR cap of (0.85, 1.20)
+  floors survival at the oldest ages, where the true five-year ratio is
+  about 0.55. The fit to the county's published age × sex removes the
+  excess equally in every town, so launch and forecast values are close
+  to unaffected; `raw_population` at 85+ is overstated.
+
+After the launch year the town model is unchanged from v3 (below), now
+projecting 2025 → 2050 in 5-year steps.
+
 ### Hamilton-Perry
 
 Hamilton-Perry (HP) is the small-area projection method we use for

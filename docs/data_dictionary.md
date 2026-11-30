@@ -283,21 +283,64 @@ births stop at 2023 and NYSDOH deaths at 2021.
 
 ### `town_forecasts.parquet` (Notebook 09) — HP_PROJECTION_COLUMNS + 2 cols
 
-5-year-cadence Hamilton-Perry projections for Washington's 17 towns.
+5-year-cadence Hamilton-Perry projections for Washington's 17 towns,
+from the town launch year (2025) to 2050. At the launch year every
+town's total equals the Census Bureau's published estimate.
 
 | Column                | Type            | Description |
 |-----------------------|-----------------|-------------|
 | `geoid`               | string          | 10-char FIPS (state + county + MCD) |
 | `geography`           | string          | Town name |
-| `year`                | Int64           | Calendar year (2022, 2027, …, 2047) |
+| `year`                | Int64           | Calendar year (2025, 2030, …, 2050) |
 | `sex`                 | string          | `M` / `F` |
 | `age_band_start`      | Int64           | 0, 5, 10, …, 85 |
 | `age_band_end`        | Int64           | 4, 9, …, 84, 199 (sentinel for 85+) |
 | `population`          | nullable Float64 | Projected pop |
 | `scenario`            | string          | `baseline` / `low` / `high` |
-| `projection_vintage`  | string          | `hp_v1_acs2017_to_2022` |
-| `constraint_factor`   | Float64         | Pro-rata multiplier applied at this year |
-| `constraint_applied`  | bool            | False at base year 2022; True at forecast years |
+| `projection_vintage`  | string          | `hp_v4_launch` |
+| `constraint_factor`   | Float64         | Placeholder (1.0); IPF factors vary by cell |
+| `constraint_applied`  | bool            | True: every year is fitted to the county's age × sex population (published at launch, forecast after) |
+
+### `town_launch_population.parquet` (Notebook 09) — TOWN_LAUNCH_COLUMNS
+
+Launch-year population by sex and 5-year age band for Washington's 17
+towns, with per-row provenance. Built by
+`popfc.launch_towns.build_town_launch_population`. 612 rows.
+
+| Column               | Description |
+|----------------------|-------------|
+| `geoid`, `geography` | Town (10-char FIPS) and name |
+| `year`               | Launch year (July 1) |
+| `sex`, `age_band_start`, `age_band_end` | Cell (`age_band_end` 199 = 85+) |
+| `population`         | The value the town forecast launches from |
+| `value_status`       | `estimated` (ACS structure aged to the launch year) or `controlled` (ACS already centered on the launch year) |
+| `method`             | e.g. `acs_structure_aged_3yr_fitted_to_town_total_and_county_agesex` |
+| `raw_population`     | Value after blending and ageing, before fitting to published totals |
+| `control_total`      | Published town total the town's cells sum to |
+| `control_source`, `control_vintage` | e.g. `census_pep`, `v2025_subest` |
+| `detail_year`, `detail_source`, `detail_vintage` | ACS structure we started from: center year, `census_acs5`, `acs5_2020_2024` |
+| `source`, `vintage`  | `popfc_launch`; `<ACS vintage>+<totals vintage>` |
+| `notes`              | Plain-language account; includes a caution when the published total is more than 10% from the pre-fit total |
+
+### `town_launch_summary.parquet` (Notebook 09) — TOWN_LAUNCH_SUMMARY_COLUMNS
+
+One row per town: `population`, `raw_total`, `control_total`,
+`control_factor` (= `control_total / raw_total`), status, method,
+sources, and `notes`. 17 rows.
+
+### `subcounty_decennial_agesex.parquet` (`scripts/build_decennial_subcounty_history.py`)
+
+2010 and 2020 Census population by sex and 5-year age band for every NY
+county subdivision (table P12). Used by Notebook 13 §7 as the yardstick
+for the town launch. 73,656 rows; sums equal the published town totals.
+
+| Column | Description |
+|--------|-------------|
+| `state_fips`, `county_fips`, `geoid`, `geography` | County subdivision |
+| `year` | 2010 or 2020 (April 1) |
+| `sex`, `age_band_start`, `age_band_end` | Cell |
+| `population` | Count |
+| `source`, `vintage`, `notes` | `census_decennial`, `dec2010` / `dec2020` |
 
 Coverage: 11,016 rows (17 towns × 3 scenarios × 6 years × 2 sexes × 18 bands).
 
@@ -319,6 +362,11 @@ One row per scenario.
 | `scenario`              | `baseline` / `low` / `high` |
 | `<launch year>`, `2030`, `2040`, `2050` | Washington County total population at each key year (launch year is 2025 under Vintage 2025) |
 | `pct_change_<launch year>_2050`  | Percentage change |
+
+### `town_launch_summary.csv`, `town_launch_population.csv`
+
+CSV copies of the two town launch parquets described under
+`data_interim/`.
 
 ### `launch_summary.csv`, `launch_population.csv`, `launch_components.csv`, `launch_component_coverage.csv`
 
@@ -364,7 +412,7 @@ Parquet only — too wide for CSV at age × sex × year × scenario.
 |-------------|-------------|
 | `geoid`     | 10-char FIPS |
 | `geography` | Town name |
-| `year`      | 2022, 2027, …, 2047 |
+| `year`      | 2025, 2030, …, 2050 |
 | `scenario`  | `baseline` / `low` / `high` |
 | `population`| Total |
 

@@ -223,14 +223,52 @@ the control total with its source and vintage, the year, source, and
 vintage of the detail we started from, and a plain-language note that
 names the rates used for any ageing step.
 
-**Components of change.** `component_coverage` lists the latest
-published year of births, deaths, and domestic/international migration
-per county and source. Census PEP publishes components in the same file
-as the totals, so they reach the launch year whenever the total does;
-Notebook 08 stops if they do not, because no fill-in estimate for a
-missing county component exists yet. NYSDOH vital statistics lag (births
-through 2023, deaths through 2021 as of 2026-11-30) and serve only as a
-cross-check.
+**Components of change.** `build_component_history` gives every county
+births, deaths, natural change, domestic, international and net
+migration, the residual, and population change for every year through
+the launch year, with a `value_status` on each value.
+
+| Status | When | How we produce the value |
+|---|---|---|
+| `observed` | The Census Bureau published it | Used unchanged (latest vintage) |
+| `controlled` | Population change, in a year with no published components | Published total minus the previous year's published total |
+| `estimated` | Births, deaths | Last year's value carried forward |
+| `estimated` | Net migration | Population change minus (births − deaths), so the components add up to the published totals |
+| `estimated` | International migration | Last year's value carried forward (weak) |
+| `estimated` | Domestic migration | Net minus international (only as good as international) |
+| `estimated` | Residual | Assumed zero |
+
+Census PEP publishes components in the same file as the totals, so they
+reach the launch year whenever the total does, and under Vintage 2025
+every value is `observed`. The fill-in exists so the pipeline keeps
+running, with labeled values, if a release ever separates them. The
+filled history feeds the migration reference windows in Notebook 08.
+It does not feed the ASFR scaling (Notebook 05) or the domestic share
+window (Notebook 07); those use the latest published year.
+
+Notebook 13 tests the fill-in by hiding published values and estimating
+them: once in real time (Vintage 2024 inputs → 2025) and once per year
+for 2022-2025. Error is the sum over 62 counties of |estimate −
+published|, as a percent of the sum of |published|.
+
+| Measure, method | Mean of 2022-2025 hold-outs | Real-time 2025 |
+|---|---|---|
+| Births, carried forward | 2.2% | 3.1% |
+| Deaths, carried forward | 3.4% | 2.7% |
+| Net migration, footed to the published total | 6.5% | 10.0% |
+| Net migration, last year's value (no footing) | 180% | 174% |
+| International migration, carried forward | 88% | 117% |
+
+We also tested adjusting births and deaths for the change in the
+county's age structure (`adjust_for_age_structure=True`). It did worse
+(births 3.3%, deaths 5.1% in the hold-outs) because birth and death
+rates fell over 2022-2025, outweighing ageing, so the builder carries
+forward. The domestic / international split of a filled year should not
+be relied on.
+
+`component_coverage` separately lists the latest published year per
+source. NYSDOH vital statistics lag (births through 2023, deaths
+through 2021 as of 2026-11-30) and serve only as a cross-check.
 
 **How good is an `estimated` launch population?** Notebook 13 tests it
 on real data: it builds the 2025 launch population from Vintage 2024

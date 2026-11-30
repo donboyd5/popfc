@@ -87,8 +87,8 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
   (59,353; the Vintage 2025 figure for 2024 is 59,822). Issue #6
   (control the age × sex frame to reconciled totals) is the first
   building block.
-- **Done 2026-11-30 on `feat/launch-2025` (pushed, awaiting go-ahead
-  to merge to `main`):** the county forecast launches from **2025**,
+- **Done 2026-11-30 on `feat/launch-2025` (merged to `main`
+  `6bf9657`):** the county forecast launches from **2025**,
   footed to the Vintage 2025 totals, via the new `popfc.launch` module
   with per-value provenance. Washington baseline: 59,353 in 2025 →
   53,266 in 2040 → **48,298 in 2050** (−18.6%). All 62 counties are
@@ -96,10 +96,20 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
   Details: `docs/changelog.md` and `docs/methodology.md` §"Launch year
   and launch population". The headline numbers lower in this file are
   the superseded 2024-launch figures.
-- **`feat/yearly-component-tables`** is merged up to `main` and parked.
-  It still hard-codes `BASE_YEAR = 2024`.
-- **Next steps, in order:** (1) merge `feat/launch-2025` to `main` on
-  the user's go-ahead; (2) town rerun, launching from the latest PEP
+- **Done 2026-11-30 on `feat/component-fill` (pushed, awaiting
+  go-ahead to merge to `main`):** county components of change run
+  through the launch year with a status on every value
+  (`build_component_history`, `launch_components.parquet`). A missing
+  year is filled, not fatal: births and deaths carried forward, net
+  migration footed to the published total. The user confirmed the
+  standing goal's "fill in components" means **county** components.
+  Under Vintage 2025 nothing is filled and forecasts are unchanged.
+  Notebook 13 §6 audits the fill-in. **232 tests pass.**
+- **`feat/yearly-component-tables`** is merged up to `main` at
+  `5ad82e2` (before the launch merge) and parked. It still hard-codes
+  `BASE_YEAR = 2024`.
+- **Next steps, in order:** (1) merge `feat/component-fill` to `main`
+  on the user's go-ahead; (2) town rerun, launching from the latest PEP
   town totals, when ACS 2021-2025 lands; (3) a backtest, so later
   method changes have a yardstick; (4) finish or drop the yearly
   component tables.
@@ -470,11 +480,12 @@ Copy-paste into a new session to continue:
 >
 > **Status: Phases 1-5 plus the full post-review program are COMPLETE and merged
 > to main.** The pipeline (Notebooks 01-10) runs clean end-to-end via `make
-> run-all` in ~45s. On branch `feat/launch-2025` (2026-11-30; check whether it
-> has merged) the forecast launches from **2025**, the latest year with a
-> published county total, footed to that total by `popfc.launch`; **222 tests
-> pass**; Washington baseline 2050 is **48,298** (−18.6% from 59,353 in 2025).
-> On `main` before that merge: launch year 2024, 207 tests, 47,991 in 2050.
+> run-all` in ~45s. The forecast launches from **2025**, the latest year with a
+> published county total, footed to that total by `popfc.launch` (on `main`
+> since 2026-11-30); Washington baseline 2050 is **48,298** (−18.6% from 59,353
+> in 2025); 222 tests on `main`. Branch `feat/component-fill` (2026-11-30;
+> check whether it has merged) adds county components of change through the
+> launch year with fill-in and provenance; **232 tests pass** there.
 >
 > **Where to find current state:** `docs/changelog.md` is the canonical
 > "what we did recently" record (newest first) — read it for the latest
@@ -494,6 +505,7 @@ Copy-paste into a new session to continue:
 > Headline outputs already exist:
 > - `data_interim/county_forecasts.parquet` — 6 counties × 3 scenarios × launch year-2050 × age × sex
 > - `data_interim/launch_population.parquet` — launch-year age × sex, 62 counties, per-row provenance
+> - `data_interim/launch_components.parquet` — births, deaths, migration by county and year through the launch year, each value observed / controlled / estimated (`feat/component-fill`)
 > - `data_interim/county_forecasts_components.parquet` — domestic/international component scenarios (Batch 4b)
 > - `data_interim/town_forecasts.parquet`   — 17 Washington towns × 3 scenarios × 6 yrs × age-band × sex (v3: PEP-rescaled base + CCR/CWR shrinkage + IPF)
 > - `data_final/*` — clean CSV + parquet exports for downstream use
@@ -507,11 +519,11 @@ Copy-paste into a new session to continue:
 > - The legacy R/Quarto project was deleted in Phase 5; `docs/r_reference/` retains its prose for reference only.
 >
 > **What I want to do this session:** [fill in]. Current live thread (2026-11-30):
-> the county forecast now launches from 2025 with footing and provenance
-> (`feat/launch-2025`). Next: bring the **towns** onto the same latest-data
-> basis when ACS 2021-2025 lands, and decide whether to estimate town-level
-> components of change. Still open from 2026-05-29: a **new approach to the
-> town forecasts**. For
+> the county forecast launches from 2025 with footing and provenance, and
+> county components of change are filled and labeled through the launch year
+> (`feat/component-fill`). Next: bring the **towns** onto the same latest-data
+> basis when ACS 2021-2025 lands. Still open from 2026-05-29: a **new approach
+> to the town forecasts**. For
 > new analyses, add a new notebook (`notebooks/NN_<name>.ipynb` + companion
 > `_build_NN_*.py`) rather than modifying existing ones; cut a `feat/<descriptive>`
 > branch from main before writing code.

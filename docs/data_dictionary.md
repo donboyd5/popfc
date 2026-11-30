@@ -242,6 +242,26 @@ total), `value_status`, `method`, `raw_total` (sum before scaling),
 `control_total`, `control_factor`, `control_source`, `control_vintage`,
 `detail_year`, `detail_source`, `detail_vintage`, `notes`. 62 rows.
 
+### `launch_components.parquet` (Notebook 08) — LAUNCH_COMPONENT_COLUMNS
+
+Components of change for every NY county (plus the state row `36000`)
+and year, 2010 through the launch year. One row per (county, year,
+measure). Built by `popfc.launch.build_component_history`.
+
+| Column               | Description |
+|----------------------|-------------|
+| `state_fips`, `county_fips`, `geoid`, `geography` | County identifiers and name |
+| `year`               | Year ending July 1 (2020 covers April-June only) |
+| `measure`            | `births` / `deaths` / `natural_change` / `domestic_mig` / `international_mig` / `net_mig` / `residual` / `pop_change` |
+| `value`              | Persons (fractional if estimated) |
+| `value_status`       | `observed` (published, unchanged) / `controlled` (from published totals) / `estimated` (filled by us) |
+| `method`             | `published`, `difference_of_published_totals`, `last_value_carried_forward`, `births_minus_deaths`, `population_change_minus_natural_change`, `net_minus_international`, `assumed_zero`, or `last_value_adjusted_for_age_structure` |
+| `source`             | `census_pep` if observed, else `popfc_launch` |
+| `vintage`            | Publisher's vintage if observed; `<components vintage>+<totals vintage>` if filled |
+| `notes`              | Plain-language account of each filled value |
+
+Under Vintage 2025 every row is `observed`.
+
 ### `launch_component_coverage.parquet` (Notebook 08) — COMPONENT_COVERAGE_COLUMNS
 
 Latest published year of each component of change, one row per
@@ -300,10 +320,10 @@ One row per scenario.
 | `<launch year>`, `2030`, `2040`, `2050` | Washington County total population at each key year (launch year is 2025 under Vintage 2025) |
 | `pct_change_<launch year>_2050`  | Percentage change |
 
-### `launch_summary.csv`, `launch_population.csv`, `launch_component_coverage.csv`
+### `launch_summary.csv`, `launch_population.csv`, `launch_components.csv`, `launch_component_coverage.csv`
 
-CSV copies of the three launch parquets described under `data_interim/`.
-`launch_summary.csv` covers all 62 NY counties; the other two cover
+CSV copies of the four launch parquets described under `data_interim/`.
+`launch_summary.csv` covers all 62 NY counties; the other three cover
 Washington and the five validation counties.
 
 ### `washington_history.csv`

@@ -7,9 +7,9 @@
 # size in bytes, on-disk mtime, and the source URL / download-spec name
 # when those are known.
 
-generated_at = "2026-11-30T23:54:49.109063+00:00"
-n_files = 127
-total_bytes = 473225525
+generated_at = "2026-12-01T14:17:31.467230+00:00"
+n_files = 128
+total_bytes = 476833355
 
 
 [file."data_raw/acs/2009/B01001_state36_in_county_115_county_subdivision.json"]
@@ -566,6 +566,13 @@ size_bytes = 2476942
 mtime = "2026-05-27T09:51:16.200391+00:00"
 download_spec = "nchs_usaleep_ny_b"
 source_url = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Datasets/NVSS/USALEEP/CSV/NY_B.CSV"
+
+[file."data_raw/nysdoccs/under_custody_by_facility_sex_age.csv"]
+sha256 = "55458c8f885436c9a7ad48f7544c302b577e7678a9b7f272cb96fd503b3a88cb"
+size_bytes = 3607830
+mtime = "2026-12-01T14:04:19.969781+00:00"
+download_spec = "nysdoccs_under_custody"
+source_url = "https://data.ny.gov/d/55zc-sp6m"
 
 [file."data_raw/nysdoh/New_York_State_Population_Data__Beginning_2003_20250419.csv"]
 sha256 = "4d3f080c59ebab442506f4cc854b7bdd4b7111cb6170e46ef4c119f2eb285b9e"

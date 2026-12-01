@@ -389,6 +389,34 @@ _register_acs()
 
 
 # ---------------------------------------------------------------------------
+# NYS DOCCS state prison population (Socrata query, counted server-side)
+# ---------------------------------------------------------------------------
+
+def _nysdoccs_fetcher(spec: DownloadSpec, force: bool) -> None:
+    from popfc.data.nysdoccs import download_under_custody
+    if spec.exists() and not force:
+        print(f"  [cached] {_display_path(spec.target)}")
+        return
+    download_under_custody(spec.target, force=True)
+    print(f"  [fetched] {_display_path(spec.target)}  "
+          f"({spec.target.stat().st_size:,} bytes)")
+
+
+def _register_nysdoccs():
+    from popfc.data.nysdoccs import UNDER_CUSTODY_PATH
+    register(DownloadSpec(
+        name="nysdoccs_under_custody",
+        target=UNDER_CUSTODY_PATH,
+        description="NYS DOCCS people under custody on March 31, by facility × sex × age, 2008+",
+        source_url="https://data.ny.gov/d/55zc-sp6m",
+        fetcher=_nysdoccs_fetcher,
+    ))
+
+
+_register_nysdoccs()
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 

@@ -308,6 +308,115 @@ print("OK — all life tables: lx monotone non-increasing")
 """),
     # ---------------------------------------------------------------
     md("""
+## 7b. State prison population (NYS DOCCS) — the special population
+
+The Census Bureau counts state prisoners where they are held. When a
+prison shrinks or closes, the county's population falls, and a
+migration rate measured from population change reads that as people
+moving away. Notebook 07 therefore measures migration on the population
+*without* state prisoners, and Notebook 08 holds the prison population
+at its launch-year level.
+
+The source is the state's own count of people under custody on March 31
+of each year, by facility, sex, and age
+(`popfc.data.nysdoccs`; data.ny.gov `55zc-sp6m`). We assign each
+facility to its county by name.
+
+**Checks below:** (1) the prison population never exceeds the Census
+Bureau's group-quarters estimate for the county; (2) for the cohort
+counties, the change in the prison population accounts for the change
+in group quarters.
+"""),
+    code("""
+from popfc.data.nysdoccs import download_under_custody, load_under_custody
+from popfc.special_pop import special_population_by_age, special_population_totals
+
+download_under_custody()
+custody = load_under_custody()
+print(f"state prison population: {len(custody):,} rows, snapshot years "
+      f"{custody['year'].min()}-{custody['year'].max()}, "
+      f"{custody['facility'].nunique()} facilities in {custody['geoid'].nunique()} counties")
+
+prison_totals = special_population_totals(special_population_by_age(custody))
+comps = pd.read_parquet(DATA_INTERIM / "county_components.parquet")
+gq = (comps[comps["measure"] == "gq_estimate"].sort_values("vintage")
+      .drop_duplicates(["geoid", "year"], keep="last")[["geoid", "geography", "year", "value"]]
+      .rename(columns={"value": "group_quarters"}))
+gq["group_quarters"] = gq["group_quarters"].astype(float)
+chk = gq.merge(prison_totals.rename(columns={"population": "state_prison"}),
+               on=["geoid", "year"], how="left").fillna({"state_prison": 0.0})
+chk["other_group_quarters"] = chk["group_quarters"] - chk["state_prison"]
+
+print()
+print("Cohort counties — group quarters (Census Bureau, July 1) and state prison "
+      "population (DOCCS, March 31):")
+show = chk[chk["geoid"].isin(COHORT) & (chk["year"] >= 2020)].copy()
+show.insert(1, "county", show["geoid"].map(COHORT))
+print(show.pivot_table(index=["geoid", "county"], columns="year",
+                       values=["group_quarters", "state_prison"]).round(0).astype(int)
+      .stack(level=0, future_stack=True).to_string())
+
+latest = int(chk["year"].max())
+first = 2020
+ends = chk[chk["year"].isin([first, latest])].pivot_table(
+    index=["geoid", "geography"], columns="year", values=["group_quarters", "state_prison"])
+change = pd.DataFrame({
+    "gq_change": ends[("group_quarters", latest)] - ends[("group_quarters", first)],
+    "prison_change": ends[("state_prison", latest)] - ends[("state_prison", first)],
+    "prison_first": ends[("state_prison", first)],
+}).reset_index()
+print()
+print(f"Counties with a state prison in {first}: change {first} to {latest}, "
+      "largest prison changes first:")
+print(change[change["prison_first"] > 0].sort_values("prison_change").head(12)
+      .to_string(index=False, float_format=lambda x: f"{x:+,.0f}"))
+"""),
+    code("""
+# Diagnostic: prison population against group quarters.
+fig, axes = plt.subplots(1, 3, figsize=(18, 4.6))
+w = chk[(chk["geoid"] == WASHINGTON)].sort_values("year")
+wp = prison_totals[prison_totals["geoid"] == WASHINGTON].sort_values("year")
+axes[0].plot(wp["year"], wp["population"], marker="o", color="C0", label="state prison population (March 31)")
+axes[0].plot(w["year"], w["group_quarters"], marker="s", color="black", label="all group quarters (July 1)")
+axes[0].set_title("Washington County — prisons and group quarters")
+axes[0].set_ylim(0, None); axes[0].legend(fontsize=8); axes[0].grid(True, alpha=0.3)
+
+pr = change[change["prison_first"] > 0]
+axes[1].scatter(pr["prison_change"], pr["gq_change"], color="C0", s=24)
+lim = [pr["prison_change"].min() * 1.1, 300]
+axes[1].plot(lim, lim, color="grey", linewidth=0.8)
+off_scale = int((pr["gq_change"] > 3000).sum())
+axes[1].set_ylim(lim[0], 3000)
+axes[1].annotate(f"{off_scale} counties with large college or other\\ngroup-quarters gains are off the scale",
+                 (0.03, 0.9), xycoords="axes fraction", fontsize=8, color="grey")
+for _, r in pr[pr["geoid"].isin(COHORT)].iterrows():
+    axes[1].annotate(COHORT[r["geoid"]], (r["prison_change"], r["gq_change"]),
+                     xytext=(5, 3), textcoords="offset points", fontsize=8)
+axes[1].set_xlabel(f"change in state prison population, {first}-{latest}")
+axes[1].set_ylabel("change in all group quarters")
+axes[1].set_title("Prison counties: prison change against group-quarters change")
+axes[1].grid(True, alpha=0.3)
+
+ws = special_population_by_age(custody)
+ws = ws[(ws["geoid"] == WASHINGTON) & ws["year"].isin([first, latest])]
+for yr, color in ((first, "C7"), (latest, "C0")):
+    a = ws[ws["year"] == yr].groupby("age")["population"].sum()
+    axes[2].plot(a.index, a.to_numpy(), color=color, label=f"{yr} ({a.sum():,.0f})")
+axes[2].set_xlabel("age"); axes[2].set_ylabel("people")
+axes[2].set_title("Washington County — state prison population by age")
+axes[2].legend(); axes[2].grid(True, alpha=0.3)
+fig.tight_layout()
+plt.show()
+
+excess = chk[(chk["year"] >= 2020) & (chk["state_prison"] > chk["group_quarters"] * 1.02)]
+print(f"county-years where prisons exceed group quarters by more than 2%: {len(excess)}")
+if len(excess):
+    print(excess.to_string(index=False))
+assert chk.loc[chk["geoid"].isin(COHORT), "other_group_quarters"].min() >= 0
+wchg = change[change["geoid"] == WASHINGTON].iloc[0]
+assert abs(wchg["prison_change"] - wchg["gq_change"]) < 0.15 * abs(wchg["gq_change"])
+"""),
+    md("""
 ## 8. Save interim parquet
 """),
     code("""
@@ -315,6 +424,10 @@ DATA_INTERIM.mkdir(parents=True, exist_ok=True)
 lt_path = DATA_INTERIM / "life_tables.parquet"
 stacked.to_parquet(lt_path, index=False)
 print(f"wrote {lt_path}  ({len(stacked):,} rows)")
+
+sp_path = DATA_INTERIM / "special_population.parquet"
+custody.to_parquet(sp_path, index=False)
+print(f"wrote {sp_path}  ({len(custody):,} rows)")
 """),
     # ---------------------------------------------------------------
     md("""

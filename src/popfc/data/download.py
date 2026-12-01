@@ -417,6 +417,36 @@ _register_nysdoccs()
 
 
 # ---------------------------------------------------------------------------
+# County age history for the back-test (Notebook 14)
+# ---------------------------------------------------------------------------
+
+def _register_backtest_history():
+    from popfc.data.census import CC_INTERCENSAL_URL, DEFAULT_CC_INTERCENSAL_2010_2020
+    from popfc.data.nchs_bridged import BRIDGED_DIR, BRIDGED_FILES
+    for spec in BRIDGED_FILES:
+        register(DownloadSpec(
+            name=f"nchs_bridged_{spec.filename.removesuffix('.zip').removesuffix('_txt').lower()}",
+            target=BRIDGED_DIR / spec.filename,
+            description=(
+                f"NCHS bridged-race county population by sex and single year of age, "
+                f"{min(y for y in spec.years if y)}-{max(y for y in spec.years if y)} ({spec.vintage})"
+            ),
+            source_url=spec.url,
+            fetcher=lambda s, force: _http_get_to_file(s, force, timeout=600),
+        ))
+    register(DownloadSpec(
+        name="census_pep_intercensal_2010_2020_county_agesex_ny",
+        target=DEFAULT_CC_INTERCENSAL_2010_2020,
+        description="Census intercensal 2010-2020 — NY county population by sex and 5-year age group",
+        source_url=CC_INTERCENSAL_URL,
+        fetcher=_http_get_to_file,
+    ))
+
+
+_register_backtest_history()
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 

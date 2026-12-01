@@ -23,6 +23,8 @@ env/
 data_raw/*
 !data_raw/MANIFEST.toml
 !data_raw/cdc/
+# NCHS national bridged-race files: 135 MB, refetched by popfc.data.nchs_bridged.
+data_raw/cdc/bridged_race/
 !data_raw/cornell/
 !data_raw/nchs/
 !data_raw/nysdol/

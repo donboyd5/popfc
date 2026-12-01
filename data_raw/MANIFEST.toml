@@ -7,9 +7,9 @@
 # size in bytes, on-disk mtime, and the source URL / download-spec name
 # when those are known.
 
-generated_at = "2026-12-01T14:17:31.467230+00:00"
-n_files = 128
-total_bytes = 476833355
+generated_at = "2026-12-01T17:45:52.894174+00:00"
+n_files = 136
+total_bytes = 613018705
 
 
 [file."data_raw/acs/2009/B01001_state36_in_county_115_county_subdivision.json"]
@@ -277,6 +277,55 @@ sha256 = "ebbd42371f2319b45a6d156aec88a44991f28c552c7c653a3735f50a61314a01"
 size_bytes = 15228
 mtime = "2026-05-27T09:51:16.180249+00:00"
 
+[file."data_raw/cdc/bridged_race/icenA1_1.zip"]
+sha256 = "4a00e3954db176111a10e398f2ed716753f80c2e328e37107fdc1c80825e4e3b"
+size_bytes = 8968722
+mtime = "2026-12-01T17:30:19.888766+00:00"
+download_spec = "nchs_bridged_icena1_1"
+source_url = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Datasets/nvss/bridgepop/icenA1_1.zip"
+
+[file."data_raw/cdc/bridged_race/icenA1_2.zip"]
+sha256 = "4dad77fc5e2760f7a51cd8c2f7283ffc2a24e48c28d08d65e65b16f708b0536f"
+size_bytes = 7827456
+mtime = "2026-12-01T17:30:21.417373+00:00"
+download_spec = "nchs_bridged_icena1_2"
+source_url = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Datasets/nvss/bridgepop/icenA1_2.zip"
+
+[file."data_raw/cdc/bridged_race/icenA1_3.zip"]
+sha256 = "7e94a134f83a2d1f0b8e1783ffc639808094af14a07dd079bde61f3547f402a9"
+size_bytes = 8492503
+mtime = "2026-12-01T17:30:23.110220+00:00"
+download_spec = "nchs_bridged_icena1_3"
+source_url = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Datasets/nvss/bridgepop/icenA1_3.zip"
+
+[file."data_raw/cdc/bridged_race/icenA1_4.zip"]
+sha256 = "b56576f16e662746a291b38eee6e2861e73d748e0ceedb1a0e4d9c96c1c0e18b"
+size_bytes = 7901327
+mtime = "2026-12-01T17:30:24.329363+00:00"
+download_spec = "nchs_bridged_icena1_4"
+source_url = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Datasets/nvss/bridgepop/icenA1_4.zip"
+
+[file."data_raw/cdc/bridged_race/icen_2000_09_y0004.zip"]
+sha256 = "118f4b578189fafc3e7800076b03aa6b1cb8447c0302cfa862ffe0c9d954207c"
+size_bytes = 24874946
+mtime = "2026-12-01T17:30:15.587936+00:00"
+download_spec = "nchs_bridged_icen_2000_09_y0004"
+source_url = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Datasets/nvss/bridgepop/2000_09/icen_2000_09_y0004.zip"
+
+[file."data_raw/cdc/bridged_race/icen_2000_09_y0509.zip"]
+sha256 = "515d95bb46cab92cff83a9853b7ea7e9995a07b2517472ed55f3c7510fc4eed4"
+size_bytes = 25713243
+mtime = "2026-12-01T17:30:18.480387+00:00"
+download_spec = "nchs_bridged_icen_2000_09_y0509"
+source_url = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/Datasets/nvss/bridgepop/2000_09/icen_2000_09_y0509.zip"
+
+[file."data_raw/cdc/bridged_race/pcen_v2020_y1020_txt.zip"]
+sha256 = "ae210ca9fb2ceb61d690381fbc4ad50119144c131fa0b25b802069e7346201e3"
+size_bytes = 52019838
+mtime = "2026-12-01T17:30:11.704590+00:00"
+download_spec = "nchs_bridged_pcen_v2020_y1020"
+source_url = "https://ftp.cdc.gov/pub/Health_Statistics/NCHS/nvss/bridged_race/pcen_v2020_y1020_txt.zip"
+
 [file."data_raw/census/1970-1980/e7079co.zip"]
 sha256 = "f3e202bc69f795021d19bcd6d2a2d94adc24ee1b040a889a02ca1d873f91ae13"
 size_bytes = 106368
@@ -311,6 +360,13 @@ mtime = "2026-04-19T11:23:09.942455+00:00"
 sha256 = "480b0e957ec35b07c0335189559da3f11dc1f26990642eb4b50126c31e42f4fa"
 size_bytes = 396305
 mtime = "2026-04-19T11:23:09.946805+00:00"
+
+[file."data_raw/census/2010-2020/intercensal/cc-est2020int-agesex-36.csv"]
+sha256 = "f6242ba038ad207a382268ffea0e1d9f4f5d2c59b4d820d2973345fb67485a86"
+size_bytes = 387315
+mtime = "2026-12-01T17:30:48.359293+00:00"
+download_spec = "census_pep_intercensal_2010_2020_county_agesex_ny"
+source_url = "https://www2.census.gov/programs-surveys/popest/datasets/2010-2020/intercensal/county/asrh/cc-est2020int-agesex-36.csv"
 
 [file."data_raw/census/2020-decennial/MARC2020-County-36.csv"]
 sha256 = "0d9b570da1513b19a4e76928d65462739c832b7b2122ac40b3ba65e0d8cc672b"

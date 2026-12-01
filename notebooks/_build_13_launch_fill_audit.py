@@ -78,6 +78,11 @@ from popfc.launch import (
     make_engine_ager,
 )
 from popfc.launch_towns import build_town_launch_population, check_town_launch_foots
+from popfc.special_pop import (
+    special_population_by_age,
+    special_population_by_band,
+    subtract_special_population,
+)
 from popfc.models.hamilton_perry import (
     aggregate_history_to_parent,
     child_woman_ratios,
@@ -444,7 +449,10 @@ disagree with each other by more than any method's error.
 **Test A — Washington's 17 towns, the launch as built.** Pretend it is
 2020 and the latest ACS is 2015-2019 (centered 2017). Build the 2020
 launch the way Notebook 09 does, using only ACS vintages through
-2015-2019, and compare it with the 2020 Census. The controls are the
+2015-2019, and compare it with the 2020 Census. Like Notebook 09, every
+candidate sets Fort Ann's state prisoners aside and adds the 2020 prison
+count back by age and sex, except the one labeled "without setting
+prisoners aside". The controls are the
 census's own town totals and county age × sex, so the test isolates the
 one thing we estimate: each town's split.
 
@@ -515,26 +523,44 @@ def model_step(history, base, center_year, county_geoid):
     code("""
 # Test A — Washington's towns: ACS centered 2017 -> Census 2020.
 A_DETAIL, A_LAUNCH = 2017, 2020
-wash_hist = town_hist[town_hist["geoid"].str.startswith(WASHINGTON)]
+wash_hist_all = town_hist[town_hist["geoid"].str.startswith(WASHINGTON)]
 wash_truth = census_towns[census_towns["geoid"].str.startswith(WASHINGTON)
                           & (census_towns["year"] == A_LAUNCH)]
 a_totals, a_county = census_controls(wash_truth, A_LAUNCH)
 a_kw = dict(detail_year=A_DETAIL, launch_year=A_LAUNCH, detail_source="census_acs5",
             detail_vintage="acs5_2015_2019", parent_label="the county's 2020 Census population")
 
+# Notebook 09 sets state prisoners aside (Fort Ann): the model runs on
+# residents and the launch-year prison count is added back by age and sex.
+custody = pd.read_parquet(DATA_INTERIM / "special_population.parquet")
+prison = special_population_by_band(special_population_by_age(custody, geo_col="mcd_geoid"))
+prison = prison[prison["geoid"].str.startswith(WASHINGTON)]
+prison_hist = prison.rename(columns={"year": "vintage_midpoint_year"})
+prison_hist = pd.concat([prison_hist, prison_hist[prison_hist["vintage_midpoint_year"] == 2008]
+                         .assign(vintage_midpoint_year=2007)])
+prison_hist = prison_hist[prison_hist["vintage_midpoint_year"].isin(
+    wash_hist_all["vintage_midpoint_year"].unique())]
+wash_hist = subtract_special_population(
+    wash_hist_all, prison_hist, keys=("geoid", "vintage_midpoint_year", "sex", "age_band_start"),
+    label="ACS town history")
+prison_2020 = prison.loc[prison["year"] == A_LAUNCH, ["geoid", "sex", "age_band_start", "population"]]
+
 raw_2017 = acs_structure(wash_hist, A_DETAIL)
 blend_2017 = shrink_structure_toward_parent(raw_2017, k=STRUCTURE_K)
 county_only = shrink_structure_toward_parent(raw_2017, k=1e12)
 
-def fit_a(base, aged):
-    projected = model_step(wash_hist, base, A_DETAIL, WASHINGTON) if aged else None
+def fit_a(base, aged, history=wash_hist, special=prison_2020):
+    projected = model_step(history, base, A_DETAIL, WASHINGTON) if aged else None
     out = build_town_launch_population(base, a_totals, a_county, projected=projected,
-                                       age_forward=aged, **a_kw)
+                                       age_forward=aged, special=special, **a_kw)
     check_town_launch_foots(out, a_county)
     return out
 
 candidates_a = {
     "production: blended, aged 3 years": fit_a(blend_2017, True),
+    "production without setting prisoners aside": fit_a(
+        shrink_structure_toward_parent(acs_structure(wash_hist_all, A_DETAIL), k=STRUCTURE_K),
+        True, history=wash_hist_all, special=None),
     "blended, not aged": fit_a(blend_2017, False),
     "town ACS only, aged 3 years": fit_a(raw_2017, True),
     "town ACS only, not aged": fit_a(raw_2017, False),
@@ -542,7 +568,7 @@ candidates_a = {
 }
 # Reference: the ACS centered on the census year itself (2018-2022), no ageing needed.
 same_year = build_town_launch_population(
-    acs_structure(wash_hist, A_LAUNCH), a_totals, a_county,
+    acs_structure(wash_hist, A_LAUNCH), a_totals, a_county, special=prison_2020,
     **(a_kw | dict(detail_year=A_LAUNCH, detail_vintage="acs5_2018_2022")))
 candidates_a["reference: same-year ACS (2018-2022), town only"] = same_year
 
@@ -572,9 +598,11 @@ print(f"ageing beats not ageing in {n_aged_better} of 17 towns; "
 print()
 print("By town (%), smallest first:")
 print(per_town_a.sort_values("census_2020")[
-    ["town", "census_2020", "production: blended, aged 3 years", "town ACS only, aged 3 years",
+    ["town", "census_2020", "production: blended, aged 3 years",
+     "production without setting prisoners aside", "town ACS only, aged 3 years",
      "town ACS only, not aged", "county structure only"]]
       .rename(columns={"production: blended, aged 3 years": "production",
+                       "production without setting prisoners aside": "prisoners kept in",
                        "town ACS only, aged 3 years": "ACS aged",
                        "town ACS only, not aged": "ACS not aged",
                        "county structure only": "county only"})
@@ -699,7 +727,7 @@ plt.show()
   the values. The builder says so in each filled row's `notes`.
 - **Towns: the launch is right in total and approximate in its split.**
   Each town's launch total is published. Against the 2020 Census the
-  production method put about 7% of Washington's town population in the
+  production method put about 6% of Washington's town population in the
   wrong sex × age cell.
 - **Towns: ageing forward helps, and blending helps more.** A small
   town's ACS age detail is mostly sampling noise: even an ACS centered
@@ -707,12 +735,15 @@ plt.show()
   structure alone. Blending the town's structure toward the county's
   cuts the error by about a third, in Washington and across about 1,000
   NY towns, at both censuses. The gain is largest for towns under
-  10,000 and vanishes for large ones.
-- **Towns: prison towns are the exception.** Blending makes Fort Ann
-  worse, because its real structure (two state prisons in 2020) is far
-  from the county's. A town dominated by group quarters needs its own
-  treatment; the launch flags such towns in `notes` when the published
-  total departs sharply from the model.
+  10,000 and vanishes for large ones. In Washington's one test the
+  county's structure alone did slightly better still (5.7% against
+  6.3%); across the state it does worse than the blend, so we keep the
+  blend.
+- **Towns: set prisoners aside first.** With prisoners left in, the
+  blend makes Fort Ann worse, because a town with two state prisons
+  looks nothing like its county. With the state's own prison counts
+  taken out before the blend and added back after, Fort Ann becomes one
+  of the better-estimated towns (the by-town table shows both).
 - **So what.** An `estimated` launch population is usable for the three
   months each spring before the detail arrives, and the forecast should
   be rerun when the detail lands. The same holds for the `observed`
@@ -740,6 +771,10 @@ assert scores_a.loc[prod, "all 17 towns"] < scores_a.loc["town ACS only, aged 3 
 assert (scores_a.loc["town ACS only, aged 3 years", "all 17 towns"]
         < scores_a.loc["town ACS only, not aged", "all 17 towns"])
 assert scores_a.loc[prod, "all 17 towns"] < 10
+assert scores_a.loc[prod, "all 17 towns"] < scores_a.loc[
+    "production without setting prisoners aside", "all 17 towns"]
+fort_ann = per_town_a[per_town_a["town"].str.startswith("Fort Ann")].iloc[0]
+assert fort_ann[prod] < fort_ann["production without setting prisoners aside"]
 tests_b = [c for c in by_test.columns if c.startswith("ACS")]
 assert (by_test.loc["8,000", tests_b] < by_test.loc["0 (town ACS only)", tests_b]).all()
 assert (by_test.loc["8,000", tests_b] < by_test.loc["county structure only", tests_b]).all()

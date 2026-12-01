@@ -72,6 +72,12 @@ from popfc.models.migration import (
 )
 from popfc.models.mortality import survival_rates_from_life_table
 from popfc.paths import DATA_INTERIM, FULL_FIPS
+from popfc.special_pop import (
+    adjust_components_for_special_population,
+    special_population_by_age,
+    special_population_totals,
+    subtract_special_population,
+)
 
 pd.set_option("display.width", 160)
 pd.set_option("display.max_columns", 40)
@@ -86,6 +92,8 @@ COHORT = {
     "36021": "Columbia",
 }
 TOP_CODE_AGE = 85
+# Component years that do not span a full year (April 1 to July 1, 2020).
+STUB_YEARS = (2020,)
 """),
     # ---------------------------------------------------------------
     md("""
@@ -100,6 +108,18 @@ pop = agesex[
 ].copy()
 print(f"pop rows: {len(pop):,}  ({pop['geoid'].nunique()} counties × "
       f"{pop['year'].nunique()} years × {pop['age'].nunique()} ages × {pop['sex'].nunique()} sexes)")
+
+# Measure migration on the population without state prisoners (Notebook 04 §7b).
+custody = pd.read_parquet(DATA_INTERIM / "special_population.parquet")
+special = special_population_by_age(custody, top_code_age=TOP_CODE_AGE)
+special_totals = special_population_totals(special)
+pop_total = pop
+pop = subtract_special_population(pop_total, special[special["year"].isin(pop_total["year"].unique())])
+removed = (pop_total.groupby(["geoid", "year"])["population"].sum().astype(float)
+           - pop.groupby(["geoid", "year"])["population"].sum().astype(float))
+print(f"state prison population removed: {removed[removed > 0].index.get_level_values('geoid').nunique()} "
+      f"counties; Washington by year: "
+      + ", ".join(f"{y}: {v:,.0f}" for y, v in removed.loc[WASHINGTON].items()))
 
 lt = pd.read_parquet(DATA_INTERIM / "life_tables.parquet")
 nvsr = lt[lt["source"] == "nchs_nvsr"]
@@ -117,6 +137,15 @@ m = build_net_migration_rates(
     top_code_age=TOP_CODE_AGE,
     state_geoid="36000",
 )
+prison_counties = set(special_totals.loc[special_totals["population"] > 0, "geoid"])
+m["notes"] = m["notes"].where(
+    ~m["geoid"].isin(prison_counties),
+    "household basis: state prison population (NYS DOCCS) removed before measuring migration",
+)
+# Same method on the total population, for the comparison in section 2b only.
+m_total_basis = build_net_migration_rates(
+    pop_total, survival, top_code_age=TOP_CODE_AGE, state_geoid="36000",
+)
 print(f"net_migration_rates rows: {len(m):,}  "
       f"({m['geoid'].nunique()} counties × {m['sex'].nunique()} sexes × "
       f"{m['age'].nunique()} ages)")
@@ -129,6 +158,82 @@ print()
 print("year_basis sample:", m["year_basis"].iloc[0])
 """),
     # ---------------------------------------------------------------
+    md("""
+## 2b. What removing the prison population changes
+
+A prison that shrinks or closes looks like out-migration to the
+residual method. Great Meadow Correctional Facility in Washington
+County emptied between 2022 and late 2024, and the county's state
+prison population fell from 2,156 to 640. Measured on the total
+population, that reads as about 300 men leaving every year, and the
+forecast would repeat it every year to 2050.
+
+The table applies each set of rates to the latest population to show
+the net migrants per year each one implies. Counties without a state
+prison are unchanged.
+"""),
+    code("""
+latest_year = int(pop["year"].max())
+
+def implied_migrants(rates: pd.DataFrame, base: pd.DataFrame) -> pd.DataFrame:
+    src = (base[base["year"] == latest_year].groupby(["geoid", "sex", "age"])["population"].sum()
+           .astype(float).rename("source_pop").reset_index().rename(columns={"age": "source_age"}))
+    closed = rates[rates["band_type"] == "closed"].merge(src, on=["geoid", "sex", "source_age"], how="left")
+    closed["migrants"] = closed["m_rate"].astype(float) * closed["source_pop"]
+    top = base[(base["year"] == latest_year) & (base["age"] >= TOP_CODE_AGE - 1)]
+    top = top.groupby(["geoid", "sex"])["population"].sum().astype(float).rename("source_pop").reset_index()
+    boundary = rates[rates["band_type"] == "boundary"].merge(top, on=["geoid", "sex"], how="left")
+    boundary["migrants"] = boundary["m_rate"].astype(float) * boundary["source_pop"]
+    return pd.concat([closed, boundary], ignore_index=True)
+
+before = implied_migrants(m_total_basis, pop_total)
+after = implied_migrants(m, pop)
+first_year = int(pop["year"].min())
+prison_wide = (special_totals.pivot(index="geoid", columns="year", values="population")
+               .reindex(columns=[first_year, latest_year]).fillna(0.0))
+prison_change = (prison_wide[latest_year] - prison_wide[first_year]) / (latest_year - first_year)
+cmp_rows = []
+for g, name in COHORT.items():
+    row = {"geoid": g, "county": name, "prison_change_per_yr": float(prison_change.get(g, 0.0))}
+    for label, frame in (("total_basis", before), ("household_basis", after)):
+        f = frame[frame["geoid"] == g]
+        for sex in ("M", "F"):
+            row[f"{label}_{sex}"] = f.loc[f["sex"] == sex, "migrants"].sum()
+    cmp_rows.append(row)
+basis_cmp = pd.DataFrame(cmp_rows)
+print(f"Implied net migrants per year (rates × {latest_year} population):")
+print(basis_cmp.to_string(index=False, float_format=lambda x: f"{x:+,.0f}"))
+
+fig, axes = plt.subplots(1, 3, figsize=(18, 4.6))
+for ax, sex in zip(axes[:2], ("M", "F")):
+    for frame, color, label in ((before, "C7", "total population"), (after, "C0", "without state prisoners")):
+        f = frame[(frame["geoid"] == WASHINGTON) & (frame["sex"] == sex)
+                  & (frame["band_type"] == "closed")].sort_values("age")
+        smooth = f["migrants"].rolling(5, center=True, min_periods=1).mean()
+        ax.plot(f["age"], smooth, color=color, linewidth=1.6, label=label)
+    ax.axhline(0, color="grey", linewidth=0.6)
+    ax.set_title(f"Washington — implied net migrants per year by age, {'men' if sex == 'M' else 'women'}")
+    ax.set_xlabel("destination age (5-year centered mean)")
+    ax.grid(True, alpha=0.3)
+axes[0].set_ylabel("people per year"); axes[0].legend()
+x = np.arange(len(basis_cmp)); width = 0.2
+for i, (col, color, label) in enumerate([
+        ("total_basis_M", "C7", "men, total population"), ("household_basis_M", "C0", "men, without prisoners"),
+        ("total_basis_F", "#cccccc", "women, total population"), ("household_basis_F", "C1", "women, without prisoners")]):
+    axes[2].bar(x + (i - 1.5) * width, basis_cmp[col], width, color=color, label=label)
+axes[2].axhline(0, color="black", linewidth=0.6)
+axes[2].set_xticks(x); axes[2].set_xticklabels(basis_cmp["county"])
+axes[2].set_title("Implied net migrants per year, cohort counties")
+axes[2].legend(fontsize=8); axes[2].grid(True, alpha=0.3, axis="y")
+fig.tight_layout()
+plt.show()
+
+w = basis_cmp.set_index("geoid").loc[WASHINGTON]
+no_prison = basis_cmp[~basis_cmp["geoid"].isin(prison_wide[(prison_wide > 0).any(axis=1)].index)]
+assert np.allclose(no_prison["total_basis_M"], no_prison["household_basis_M"])
+assert abs(w["household_basis_M"] - w["household_basis_F"]) < abs(w["total_basis_M"] - w["total_basis_F"]), (
+    "removing prisoners should narrow Washington's gap between men's and women's migration")
+"""),
     md("""
 ## 3. Washington — migration profile by age, by sex
 
@@ -203,8 +308,8 @@ plot_county(m, WASHINGTON, "Washington")
 ## 4. Cohort summary — total net migration rate by county
 """),
     code("""
-# County total: average across all ages and sexes, weighted by source-age pop.
-# Need source pop at 2022 (the middle of our 3-pair window).
+# County total: average across all ages and sexes, weighted by source-age pop
+# (2022, the middle year; household basis).
 pop_2022 = pop[pop["year"] == 2022].copy()
 pop_2022_by_age = pop_2022.groupby(["geoid", "sex", "age"])["population"].sum().rename("source_pop")
 
@@ -392,9 +497,20 @@ from popfc.models.migration import (
 )
 
 # Load PEP components (statewide, all years 2010-2025).
-components = pd.read_parquet(DATA_INTERIM / "county_components.parquet")
+components_published = pd.read_parquet(DATA_INTERIM / "county_components.parquet")
+# Household basis: a fall in the prison population is not domestic out-migration.
+components = adjust_components_for_special_population(
+    components_published, special_totals, skip_years=STUB_YEARS)
 print(f"components rows: {len(components):,}; "
       f"measures: {sorted(components['measure'].unique())}")
+wd = (pd.concat({"published": components_published, "household_basis": components})
+      .reset_index(level=0, names="basis"))
+wd = wd[(wd["geoid"] == WASHINGTON) & (wd["measure"] == "domestic_mig") & (wd["year"] >= 2019)
+        & (wd["source"] == "census_pep")].sort_values("vintage").drop_duplicates(["basis", "year"], keep="last")
+print()
+print("Washington — net domestic migration, published and with the prison change removed:")
+print(wd.pivot(index="year", columns="basis", values="value")[["published", "household_basis"]]
+      .astype(float).to_string(float_format=lambda x: f"{x:+,.0f}"))
 
 # Pull / read-from-cache ACS B07001 for all NY counties, latest 5-year release.
 b07001 = load_acs5_group(

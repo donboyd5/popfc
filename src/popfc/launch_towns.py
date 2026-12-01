@@ -20,6 +20,16 @@ that *is* published:
 Every value is ``estimated`` when step 2 applies and ``controlled`` when
 the detail is already at the launch year. Each row records the value
 before step 3, the published town total, and the sources.
+
+## Special populations
+
+State prisoners (`popfc.special_pop`) do not age in place and their
+number is known, by age and sex, for the launch year. When `special` is
+given, steps 1 to 3 run on the population without them: the caller
+passes detail and projections that already exclude prisoners, the
+builder takes the prisoners out of the published totals before fitting,
+and adds them back afterwards. `special_population` records the part of
+each value that is prisoners.
 """
 
 from __future__ import annotations
@@ -40,6 +50,7 @@ TOWN_LAUNCH_COLUMNS: list[str] = [
     "value_status",     # "controlled" | "estimated"
     "method",
     "raw_population",   # Float64 — value before fitting to the published totals
+    "special_population",  # part of population and raw_population that is state prisoners
     "control_total",    # published town total the detail sums to
     "control_source",
     "control_vintage",
@@ -59,8 +70,9 @@ TOWN_LAUNCH_SUMMARY_COLUMNS: list[str] = [
     "value_status",
     "method",
     "raw_total",
+    "special_total",    # state prisoners included in population, raw_total, and control_total
     "control_total",
-    "control_factor",   # control_total / raw_total
+    "control_factor",   # (control_total − special_total) / (raw_total − special_total)
     "control_source",
     "control_vintage",
     "detail_year",
@@ -86,6 +98,8 @@ def build_town_launch_population(
     step_years: int = 5,
     age_forward: bool = True,
     caution_threshold: float = 0.10,
+    special: pd.DataFrame | None = None,
+    special_label: str = "state prisoners (NYS DOCCS count for March 31)",
 ) -> pd.DataFrame:
     """Build the launch-year age × sex population for a county's towns.
 
@@ -116,6 +130,13 @@ def build_town_launch_population(
         that the town model did not anticipate (a prison closing, for
         example), and a level change that large rarely falls evenly
         across ages.
+    special
+        Launch-year special population of the towns: `geoid`, `sex`,
+        `age_band_start`, `population`. When given, `detail` and
+        `projected` must already exclude it; `town_totals` and
+        `parent_agesex` must include it. It must cover the county's whole
+        special population, because the builder subtracts its sum from
+        `parent_agesex`.
 
     Returns `TOWN_LAUNCH_COLUMNS`, one row per (town, sex, age band).
     """
@@ -166,6 +187,34 @@ def build_town_launch_population(
             f"{cols['population'].sum():,.1f}"
         )
 
+    if special is None:
+        base["special_population"] = 0.0
+    else:
+        sp = special.groupby(CELL, as_index=False)["population"].sum().rename(
+            columns={"population": "special_population"})
+        stray = set(sp["geoid"]) - set(base["geoid"])
+        if stray:
+            raise ValueError(
+                f"build_town_launch_population: special population for towns not in detail: {sorted(stray)}"
+            )
+        base = base.merge(sp, on=CELL, how="left", validate="one_to_one")
+        base["special_population"] = base["special_population"].fillna(0.0)
+        if abs(base["special_population"].sum() - sp["special_population"].sum()) > 1e-6:
+            raise ValueError("build_town_launch_population: special population has cells not in detail")
+        rows = rows.assign(
+            population=rows["population"]
+            - rows["geoid"].map(base.groupby("geoid")["special_population"].sum())
+        )
+        by_cell = base.groupby(["sex", "age_band_start"])["special_population"].sum()
+        cols = cols.assign(
+            population=cols["population"]
+            - pd.MultiIndex.from_frame(cols[["sex", "age_band_start"]]).map(by_cell).to_numpy()
+        )
+        if (rows["population"] < 0).any() or (cols["population"] < 0).any():
+            raise ValueError(
+                "build_town_launch_population: special population exceeds a published total"
+            )
+
     seed = base[CELL + ["raw_population"]].rename(columns={"raw_population": "population"})
     fit = apply_ipf_constraint(seed, column_targets=cols, row_targets=rows, tol=1e-9, max_iter=1000)
     if not fit.converged:
@@ -177,13 +226,15 @@ def build_town_launch_population(
         fit.adjusted[CELL + ["population"]].rename(columns={"population": "fitted"}),
         on=CELL, validate="one_to_one",
     )
-    out["population"] = out["fitted"]
+    special_total = out.groupby("geoid")["special_population"].transform("sum")
+    raw_total = out.groupby("geoid")["raw_population"].transform("sum") + special_total
+    out["population"] = out["fitted"] + out["special_population"]
+    out["raw_population"] = out["raw_population"] + out["special_population"]
 
     meta = controls.set_index("geoid")
     out["control_total"] = out["geoid"].map(meta["population"].astype(float))
     out["control_source"] = out["geoid"].map(meta["source"])
     out["control_vintage"] = out["geoid"].map(meta["vintage"])
-    raw_total = out.groupby("geoid")["raw_population"].transform("sum")
 
     if aged:
         status = STATUS_ESTIMATED
@@ -205,12 +256,21 @@ def build_town_launch_population(
         + out["control_source"].astype(str) + " " + out["control_vintage"].astype(str)
         + f") and the towns sum to {parent_label} in every sex × age band."
     )
-    level_gap = out["control_total"] / raw_total - 1.0
+    out["notes"] = out["notes"].where(
+        special_total == 0,
+        out["notes"] + " Of the published total, " + special_total.map("{:,.0f}".format)
+        + f" are {special_label}; we held them out of the steps above and added them back "
+        "by age and sex.",
+    )
+    level_gap = (out["control_total"] - special_total) / (raw_total - special_total) - 1.0
     out["notes"] = out["notes"].where(
         level_gap.abs() <= caution_threshold,
         out["notes"] + " Caution: the published total is "
         + (100 * level_gap).map("{:+.0f}%".format)
-        + " from the pre-fit total, so this town's age × sex split is less reliable.",
+        + " from the pre-fit total"
+        + pd.Series(" (both without the special population)", index=out.index).where(
+            special_total > 0, "")
+        + ", so this town's age × sex split is less reliable.",
     )
     out["year"] = launch_year
     out["value_status"] = status
@@ -222,6 +282,7 @@ def build_town_launch_population(
     out["vintage"] = detail_vintage + "+" + out["control_vintage"].astype(str)
     out["population"] = out["population"].astype("Float64")
     out["raw_population"] = out["raw_population"].astype("Float64")
+    out["special_population"] = out["special_population"].astype("Float64")
     return out[TOWN_LAUNCH_COLUMNS].sort_values(CELL).reset_index(drop=True)
 
 
@@ -229,14 +290,17 @@ def town_launch_summary(launch: pd.DataFrame) -> pd.DataFrame:
     """One row per town: launch total, status, and where it came from."""
     keys = [
         c for c in TOWN_LAUNCH_SUMMARY_COLUMNS
-        if c not in ("population", "raw_total", "control_factor")
+        if c not in ("population", "raw_total", "special_total", "control_factor")
     ]
     summary = (
         launch.groupby(keys, dropna=False, sort=False)
-        .agg(population=("population", "sum"), raw_total=("raw_population", "sum"))
+        .agg(population=("population", "sum"), raw_total=("raw_population", "sum"),
+             special_total=("special_population", "sum"))
         .reset_index()
     )
-    summary["control_factor"] = summary["control_total"] / summary["raw_total"].astype(float)
+    summary["control_factor"] = (summary["control_total"] - summary["special_total"]) / (
+        summary["raw_total"].astype(float) - summary["special_total"]
+    )
     return summary[TOWN_LAUNCH_SUMMARY_COLUMNS].sort_values("geoid").reset_index(drop=True)
 
 

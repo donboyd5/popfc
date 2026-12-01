@@ -43,6 +43,7 @@ All produced by earlier Phase-3 notebooks:
 | `data_interim/survival_rates.parquet`        | 06 |
 | `data_interim/asfr.parquet`                  | 05 |
 | `data_interim/net_migration_rates.parquet`   | 07 |
+| `data_interim/special_population.parquet`    | 04 |
 | `data_interim/county_agesex.parquet` (age × sex detail) | 03 |
 | `data_interim/population_reconciled.parquet` (control totals) | 01 |
 | `data_interim/county_components.parquet` (component coverage) | 02 |
@@ -124,6 +125,13 @@ from popfc.models.cohort_component import (
 from popfc.models.migration import historical_reference_periods
 from popfc.models.mortality import survival_rates_from_life_table
 from popfc.paths import DATA_INTERIM, FULL_FIPS
+from popfc.special_pop import (
+    add_special_population,
+    adjust_components_for_special_population,
+    special_population_by_age,
+    special_population_totals,
+    subtract_special_population,
+)
 
 pd.set_option("display.width", 160)
 pd.set_option("display.max_columns", 40)
@@ -219,7 +227,56 @@ print()
 print("Washington — how we built the launch population:")
 print(" ", summary.loc[summary["geoid"] == WASHINGTON, "notes"].iloc[0])
 
-base_all = launch[["geoid", "geography", "sex", "age", "population"]].copy()
+launch_all = launch[["geoid", "geography", "sex", "age", "population"]].copy()
+"""),
+    md("""
+### 1a. Set the state prison population aside
+
+The engine projects the population *without* state prisoners, and we
+add the prison population back at its launch-year level in every
+forecast year, with the same age × sex mix. Prisoners do not age in
+place, have children in the county, or leave it at the rates residents
+do, and Notebook 07 measured migration without them for the same reason.
+
+The assumption this builds in: **each county's state prison population
+stays at its launch-year level.** A further closure or a reopening
+would move the county total one-for-one.
+"""),
+    code("""
+custody = pd.read_parquet(DATA_INTERIM / "special_population.parquet")
+special = special_population_by_age(custody, top_code_age=TOP_CODE_AGE)
+special_totals = special_population_totals(special)
+assert BASE_YEAR in set(special["year"]), (
+    f"no state prison counts for the launch year {BASE_YEAR}; refresh the DOCCS file")
+special_launch = special.loc[special["year"] == BASE_YEAR, ["geoid", "sex", "age", "population"]]
+
+base_all = subtract_special_population(
+    launch_all.assign(year=BASE_YEAR), special[special["year"] == BASE_YEAR]
+).drop(columns="year")
+
+split = pd.DataFrame({
+    "launch_total": launch_all.groupby("geoid")["population"].sum().astype(float),
+    "state_prison": special_launch.groupby("geoid")["population"].sum(),
+    "projected_by_engine": base_all.groupby("geoid")["population"].sum().astype(float),
+}).fillna({"state_prison": 0.0})
+assert np.allclose(split["launch_total"], split["state_prison"] + split["projected_by_engine"])
+show = split.loc[list(COHORT)].copy()
+show.insert(0, "county", pd.Series(COHORT))
+show["prison_share_pct"] = 100 * show["state_prison"] / show["launch_total"]
+print(f"Launch-year ({BASE_YEAR}) population, cohort counties:")
+print(show.to_string(float_format=lambda x: f"{x:,.1f}"))
+
+fig, ax = plt.subplots(figsize=(10, 4))
+wl_m = launch_all[(launch_all["geoid"] == WASHINGTON) & (launch_all["sex"] == "M")].sort_values("age")
+wb_m = base_all[(base_all["geoid"] == WASHINGTON) & (base_all["sex"] == "M")].sort_values("age")
+ax.plot(wl_m["age"], wl_m["population"].astype(float), color="C7", label="all men (published)")
+ax.plot(wb_m["age"], wb_m["population"].astype(float), color="C0", label="men, without state prisoners")
+ax.set_xlabel("age"); ax.set_ylabel("people")
+ax.set_title(f"Washington — men by age at launch ({BASE_YEAR}): "
+             f"{split.loc[WASHINGTON, 'state_prison']:,.0f} state prisoners set aside")
+ax.legend(); ax.grid(True, alpha=0.3)
+fig.tight_layout()
+plt.show()
 """),
     code("""
 # Diagnostic: scaling factor by county, and Washington's launch pyramid.
@@ -354,11 +411,29 @@ average net migration rates. These become the engine's `net_mig_delta`
 low, and baseline scenarios.
 """),
     code("""
+# Household basis: a change in the prison population is not migration, and
+# the rate's denominator excludes prisoners. 2020 is a three-month stub.
+component_history_hh = adjust_components_for_special_population(
+    component_history, special_totals, skip_years=(2020,))
+pop_household_totals = pop_reconciled.merge(
+    special_totals.rename(columns={"population": "_prison"}), on=["geoid", "year"], how="left")
+pop_household_totals["population"] = (
+    pop_household_totals["population"].astype(float) - pop_household_totals["_prison"].fillna(0.0))
+pop_household_totals = pop_household_totals.drop(columns="_prison")
+
 ref_periods = historical_reference_periods(
-    component_history, pop_reconciled,
+    component_history_hh, pop_household_totals,
     window_years=5, start_year=2010,
     geoids=list(COHORT.keys()),
 )
+wnm = (pd.concat({"published": component_history, "without_prison_change": component_history_hh})
+       .reset_index(level=0, names="basis"))
+wnm = wnm[(wnm["geoid"] == WASHINGTON) & (wnm["measure"] == "net_mig") & (wnm["year"] >= 2011)]
+print("Washington — net migration by year, published and with the change in the "
+      "state prison population removed:")
+print(wnm.pivot(index="basis", columns="year", values="value").astype(float)
+      .loc[["published", "without_prison_change"]].to_string(float_format=lambda x: f"{x:+,.0f}"))
+print()
 
 print("Per-county 5-year migration windows (PEP net_mig / mid-year pop):")
 ref_wide = (
@@ -449,7 +524,8 @@ for geoid, name in COHORT.items():
             "net_mig_delta": knobs["net_mig_delta"],
         })
 
-forecasts = pd.concat(results, ignore_index=True)
+forecasts_household = pd.concat(results, ignore_index=True)
+forecasts = add_special_population(forecasts_household, special_launch)[PROJECTION_COLUMNS]
 print(f"forecasts rows: {len(forecasts):,}")
 print(f"  scenarios: {sorted(forecasts['scenario'].unique())}")
 print(f"  year range: {forecasts['year'].min()}-{forecasts['year'].max()}")
@@ -673,7 +749,8 @@ for geoid, name in COHORT.items():
         )
         comp_results.append(out)
 
-comp_forecasts = pd.concat(comp_results, ignore_index=True)
+comp_forecasts = add_special_population(
+    pd.concat(comp_results, ignore_index=True), special_launch)[PROJECTION_COLUMNS]
 print(f"comp_forecasts rows: {len(comp_forecasts):,}")
 
 # Sanity: comp_baseline should match regular baseline at every (year, sex, age).
@@ -815,10 +892,14 @@ deaths-as-residual is the cleanest post-hoc decomposition.
 from popfc.models.fertility import REPRO_AGE_MAX, REPRO_AGE_MIN
 
 def decompose_county_scenario(geoid: str, scenario: str = "baseline") -> pd.DataFrame:
-    sub = forecasts[
-        (forecasts["geoid"] == geoid) & (forecasts["scenario"] == scenario)
+    # Births and migration come from the population the engine projects
+    # (without state prisoners); totals include the fixed prison population.
+    sub = forecasts_household[
+        (forecasts_household["geoid"] == geoid) & (forecasts_household["scenario"] == scenario)
     ].copy()
-    totals_by_year = sub.groupby("year")["population"].sum()
+    totals_by_year = forecasts[
+        (forecasts["geoid"] == geoid) & (forecasts["scenario"] == scenario)
+    ].groupby("year")["population"].sum()
     delta = totals_by_year.diff()
 
     asfr_c = asfr_all[
@@ -995,6 +1076,12 @@ def qa(forecasts: pd.DataFrame) -> None:
     expected_years = set(range(BASE_YEAR, END_YEAR + 1))
     actual = set(forecasts["year"].unique())
     assert expected_years == actual, f"missing years: {expected_years - actual}"
+    # The state prison population is the same in every year and scenario.
+    prison = (forecasts.groupby(["geoid", "scenario", "year"])["population"].sum().astype(float)
+              - forecasts_household.groupby(["geoid", "scenario", "year"])["population"].sum().astype(float))
+    expected = special_launch.groupby("geoid")["population"].sum().reindex(
+        prison.index.get_level_values("geoid")).fillna(0.0).to_numpy()
+    assert np.allclose(prison.to_numpy(), expected), "prison population is not constant"
     print("OK — all QA checks pass.")
 
 qa(forecasts)
@@ -1029,9 +1116,16 @@ print(f"wrote {out_path_c}  ({len(comp_forecasts):,} rows)")
 
 - **Net migration rates** are averaged across every year-pair in the
   Census single-year-of-age file (2020-21 through 2024-25 under Vintage
-  2025), most of which include pandemic-era disruptions. The baseline projection therefore has a built-in
-  "recent trends continue" assumption that may be more pessimistic
-  than Cornell PAD's pre-pandemic vintage.
+  2025), most of which include pandemic-era disruptions. The baseline
+  projection therefore has a built-in "recent trends continue"
+  assumption. Those years were better for Washington than the 2010s
+  once the prison drawdown is set aside, so the baseline is more
+  favorable than a 2010s-based one would be; the low scenario uses the
+  worst five-year window since 2010.
+- **State prisoners** are set aside before migration is measured and
+  before the engine runs, and added back at their launch-year level
+  (§1a). The fertility schedule was scaled on all women, which matters
+  only in counties with a women's prison (none of the cohort counties).
 - **Mortality** uses NY state 2022 rates for the comparison counties
   and the USALEEP-adjusted schedule for Washington (Notebook 06).
 - **ASFR** uses the national 2023 age pattern scaled to each county's

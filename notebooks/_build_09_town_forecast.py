@@ -110,6 +110,12 @@ from popfc.models.hamilton_perry import (
     single_year_to_five_year_bands,
 )
 from popfc.paths import DATA_INTERIM, FULL_FIPS
+from popfc.special_pop import (
+    add_special_population,
+    special_population_by_age,
+    special_population_by_band,
+    subtract_special_population,
+)
 
 pd.set_option("display.width", 160)
 pd.set_option("display.max_columns", 40)
@@ -169,8 +175,35 @@ acs_latest = load_acs5_group(
     state_fips="36", county_fips="115",
 )
 
-pop_prior  = aggregate_b01001_to_5yr_bands(acs_prior)
-pop_latest = aggregate_b01001_to_5yr_bands(acs_latest)
+pop_prior_total  = aggregate_b01001_to_5yr_bands(acs_prior)
+pop_latest_total = aggregate_b01001_to_5yr_bands(acs_latest)
+
+# State prison population by town (Notebook 04 §7b). Prisoners do not age
+# in place, so the town model runs without them; §3 adds them back at the
+# launch-year level. Washington's two state prisons are both in Fort Ann.
+custody = pd.read_parquet(DATA_INTERIM / "special_population.parquet")
+special_town = special_population_by_band(special_population_by_age(custody, geo_col="mcd_geoid"))
+special_town = special_town[special_town["geoid"].str.startswith(WASHINGTON)]
+special_county = special_population_by_band(special_population_by_age(custody))
+special_county = special_county[special_county["geoid"] == WASHINGTON]
+assert np.allclose(special_town.groupby("year")["population"].sum(),
+                   special_county.groupby("year")["population"].sum()), \
+    "a Washington County prison has no town on file (popfc.data.nysdoccs.FACILITY_TOWNS)"
+BAND_KEYS = ("geoid", "sex", "age_band_start")
+
+
+def without_prisoners(frame, year, label):
+    sp = special_town[special_town["year"] == year].drop(columns="year")
+    return subtract_special_population(frame, sp, keys=BAND_KEYS, label=label)
+
+
+pop_prior = without_prisoners(pop_prior_total, PRIOR_VINTAGE_YEAR - 2, "ACS prior vintage")
+pop_latest = without_prisoners(pop_latest_total, DETAIL_YEAR_TOWN, "ACS latest vintage")
+prison_by_year = special_town.groupby(["geoid", "year"])["population"].sum().unstack("year")
+print("State prisoners by town (March 31 counts):")
+print(prison_by_year[[y for y in prison_by_year.columns if y >= PRIOR_VINTAGE_YEAR - 2]]
+      .round(0).astype(int).to_string())
+print()
 
 print(f"ACS {PRIOR_VINTAGE_YEAR-4}-{PRIOR_VINTAGE_YEAR}: {len(pop_prior):,} rows  "
       f"(midpoint ~{PRIOR_VINTAGE_YEAR-2})")
@@ -216,13 +249,15 @@ pep_base = town_hist[
     & (town_hist["source"] == "census_pep")
 ][["geoid", "population"]].copy()
 
-pop_latest_v3 = rescale_base_to_target(pop_latest, pep_base)
+# Rescale the full ACS pyramid to the published total, then set prisoners aside.
+pop_latest_v3 = without_prisoners(
+    rescale_base_to_target(pop_latest_total, pep_base), DETAIL_YEAR_TOWN, "rescaled ACS")
 
 # Report the per-town rescale factors.
 rf = (pop_latest_v3[["geoid", "rescale_factor"]].drop_duplicates()
       .merge(names.reset_index(), on="geoid", how="left"))
 rf["town"] = rf["geography"].str.split(",").str[0]
-rf["acs_total"] = rf["geoid"].map(pop_latest.groupby("geoid")["population"].sum())
+rf["acs_total"] = rf["geoid"].map(pop_latest_total.groupby("geoid")["population"].sum())
 rf["pep_total"] = rf["geoid"].map(pep_base.set_index("geoid")["population"])
 print("ACS-base → PEP-base rescale factors (v3):")
 print(rf[["town", "acs_total", "pep_total", "rescale_factor"]]
@@ -292,7 +327,16 @@ from popfc.models.hamilton_perry import cohort_change_ratios_multi_vintage
 # v2 — multi-vintage average (production).
 agesex_history = pd.read_parquet(DATA_INTERIM / "town_agesex_history.parquet")
 # Restrict to Washington MCDs for the projection step (faster + cleaner).
-wash_history = agesex_history[agesex_history["geoid"].str.startswith("36115")].copy()
+wash_history_total = agesex_history[agesex_history["geoid"].str.startswith("36115")].copy()
+# Cohort change ratios describe residents, so take prisoners out of every
+# vintage. Prison counts begin in 2008; the 2007-centered vintage uses 2008.
+sp_hist = special_town.rename(columns={"year": "vintage_midpoint_year"})
+sp_hist = pd.concat([sp_hist, sp_hist[sp_hist["vintage_midpoint_year"] == 2008]
+                     .assign(vintage_midpoint_year=2007)])
+sp_hist = sp_hist[sp_hist["vintage_midpoint_year"].isin(wash_history_total["vintage_midpoint_year"].unique())]
+wash_history = subtract_special_population(
+    wash_history_total, sp_hist, keys=("geoid", "vintage_midpoint_year", *BAND_KEYS[1:]),
+    label="ACS town history")
 ccr_v2 = cohort_change_ratios_multi_vintage(wash_history, cap=CCR_CAP_PRODUCTION)
 # Carry geography column from the history frame so the projection helper
 # can label projections.
@@ -436,6 +480,9 @@ print(f"town launch year: {LAUNCH_YEAR_TOWN} (latest published town totals); "
       f"ACS structure centered on {DETAIL_YEAR_TOWN}; forecast to {END_YEAR_TOWN}")
 
 parent_agesex = single_year_to_five_year_bands(county_launch[["sex", "age", "population"]])
+assert LAUNCH_YEAR_TOWN in set(special_town["year"]), "no state prison counts for the launch year"
+special_launch = special_town.loc[special_town["year"] == LAUNCH_YEAR_TOWN,
+                                  ["geoid", "sex", "age_band_start", "population"]]
 PARENT_LABEL = (
     f"Washington County's {county_launch['value_status'].iloc[0]} {LAUNCH_YEAR_TOWN} "
     f"age × sex population ({county_launch['source'].iloc[0]} {county_launch['vintage'].iloc[0]})"
@@ -456,6 +503,13 @@ def _hp_project_all(ccr_frame, cwr_frame, base_pop, base_year, end_year, label):
     return pd.concat(proj_list, ignore_index=True)
 
 
+def residents(launch_frame):
+    # The launch population without state prisoners: what the town model projects.
+    return launch_frame.assign(
+        population=launch_frame["population"].astype(float)
+        - launch_frame["special_population"].astype(float))
+
+
 def launch_and_project(ccr_frame, cwr_frame, base_pop, label):
     step = _hp_project_all(ccr_frame, cwr_frame, base_pop,
                            DETAIL_YEAR_TOWN, DETAIL_YEAR_TOWN + STEP_YEARS, label)
@@ -465,9 +519,10 @@ def launch_and_project(ccr_frame, cwr_frame, base_pop, label):
         projected=step[step["year"] == DETAIL_YEAR_TOWN + STEP_YEARS],
         step_years=STEP_YEARS, detail_source="census_acs5",
         detail_vintage=ACS_VINTAGE_LABEL, parent_label=PARENT_LABEL,
+        special=special_launch,
     )
     check_town_launch_foots(launch_frame, parent_agesex)
-    projected = _hp_project_all(ccr_frame, cwr_frame, launch_frame,
+    projected = _hp_project_all(ccr_frame, cwr_frame, residents(launch_frame),
                                 LAUNCH_YEAR_TOWN, END_YEAR_TOWN, label)
     return launch_frame, projected
 
@@ -543,17 +598,17 @@ for _, r in flagged.iterrows():
     md("""
 **Reading the launch diagnostics.**
 
-- **Fort Ann is the outlier.** Its published total fell from 5,530 in
-  2022 to 4,247 in 2025, almost exactly the fall in the county's
-  group-quarters population over the same years (2,746 to 1,494). A
-  state prison in the town closed in late 2024. The town model cannot
-  anticipate that, and the fit spreads the loss across all of Fort
-  Ann's ages when it was in fact concentrated among working-age men in
-  the prison. The builder flags the town in `notes`. Fort Ann's total
-  is the published one; its age × sex split is the least reliable of
-  the 17. Notebook 13 §7 shows the same weakness against the 2020
-  Census: Fort Ann is the one town the structure blend makes clearly
-  worse.
+- **Fort Ann.** Its published total fell from 5,530 in 2022 to 4,247
+  in 2025 because Great Meadow Correctional Facility emptied and closed
+  (state prison count in the town: 1,761 in 2022, 640 in 2025). We set
+  the prisoners aside before every step above and add the 2025 count
+  back by age and sex (`special_population` in the launch file), so the
+  closure no longer distorts Fort Ann's residents or the other towns.
+  Fort Ann's residents still come out 6% below the pre-fit figure: the
+  Census Bureau's timing of the prison drawdown differs from the
+  March 31 prison counts by a year or so. Against the 2020 Census,
+  setting prisoners aside cut Fort Ann's error from 13.5% to 4.2%
+  (Notebook 13 §7).
 - **Ages 85 and over are cut by about 40% in every town.** The CCR cap
   (0.85 to 1.20) is a floor as well as a ceiling, and at the oldest
   ages the true five-year survival ratio is well below 0.85. So the
@@ -599,6 +654,14 @@ county_bands = single_year_to_five_year_bands(
     [["year", "scenario", "sex", "age", "population"]]
 )
 wash_county = county_bands.groupby(["year", "scenario"])["population"].sum().reset_index()
+# The county forecast holds its prison population at the launch-year level
+# (Notebook 08 §1a); the towns are fitted to the rest.
+county_prison = special_launch.groupby(["sex", "age_band_start"])["population"].sum().rename("_prison")
+county_bands_residents = county_bands.join(county_prison, on=["sex", "age_band_start"])
+county_bands_residents["population"] = (
+    county_bands_residents["population"].astype(float) - county_bands_residents["_prison"].fillna(0.0))
+county_bands_residents = county_bands_residents.drop(columns="_prison")
+assert (county_bands_residents["population"] >= 0).all()
 constraint_years = list(range(LAUNCH_YEAR_TOWN + STEP_YEARS, END_YEAR_TOWN + 1, STEP_YEARS))
 FORECAST_COLUMNS = HP_PROJECTION_COLUMNS + ["constraint_factor", "constraint_applied"]
 
@@ -608,8 +671,8 @@ def constrain_to_county(unconstrained_frame, launch_frame, label):
     cell_cols = ["geoid", "geography", "sex", "age_band_start", "age_band_end", "population"]
     for scen in SCENARIOS:
         for year in constraint_years:
-            target = county_bands[(county_bands["scenario"] == scen)
-                                  & (county_bands["year"] == year)]
+            target = county_bands_residents[(county_bands_residents["scenario"] == scen)
+                                            & (county_bands_residents["year"] == year)]
             seed = unconstrained_frame[unconstrained_frame["year"] == year][cell_cols].copy()
             result = apply_ipf_constraint(
                 seed, column_targets=target[["sex", "age_band_start", "population"]],
@@ -621,8 +684,8 @@ def constrain_to_county(unconstrained_frame, launch_frame, label):
             convergence.append({"year": year, "scenario": scen, "converged": result.converged,
                                 "iterations": result.iterations,
                                 "max_abs_change": result.max_abs_change})
-        frames.append(launch_frame[cell_cols].assign(year=LAUNCH_YEAR_TOWN, scenario=scen))
-    out = pd.concat(frames, ignore_index=True)
+        frames.append(residents(launch_frame)[cell_cols].assign(year=LAUNCH_YEAR_TOWN, scenario=scen))
+    out = add_special_population(pd.concat(frames, ignore_index=True), special_launch, keys=BAND_KEYS)
     out["population"] = out["population"].astype("Float64")
     out["projection_vintage"] = label
     # Per-cell factors are not uniform under IPF; 1.0 is a placeholder kept for schema stability.
@@ -1012,8 +1075,13 @@ for name, frame in (("town_launch_population", town_launch), ("town_launch_summa
   the towns sum to the county's published age × sex population. How a
   town's total splits by age and sex is ours: an ACS structure centered
   three years earlier, blended toward the county, aged forward, and
-  fitted. Against the 2020 Census this approach put about 7% of a town's
+  fitted. Against the 2020 Census this approach put about 6% of a town's
   population in the wrong sex × age cell (Notebook 13 §7).
+- **State prisoners are set aside.** The town model runs on residents;
+  Fort Ann's state prison population is added back at its launch-year
+  level in every forecast year, matching the county forecast
+  (Notebook 08 §1a). A further closure or a reopening would move Fort
+  Ann and the county one-for-one.
 - **Town-level projections are for insight, not prediction.** After the
   launch year, Hamilton-Perry extrapolates ACS-based cohort change
   ratios for 25 years. The county-level total comes from the

@@ -191,3 +191,55 @@ def test_small_level_gap_has_no_caution():
         DETAIL, totals, PARENT, detail_year=2022, launch_year=2025, projected=PROJECTED,
         caution_threshold=0.9, **KW)
     assert not launch["notes"].str.contains("Caution").any()
+
+
+SPECIAL = pd.DataFrame([
+    {"geoid": "3611500001", "sex": "M", "age_band_start": 10, "population": 60.0},
+    {"geoid": "3611500001", "sex": "M", "age_band_start": 5, "population": 10.0},
+])
+
+
+def test_special_population_is_held_out_of_the_fit_and_added_back():
+    launch = _build(special=SPECIAL)
+    check_town_launch_foots(launch, PARENT)
+    assert list(launch.columns) == TOWN_LAUNCH_COLUMNS
+
+    cell = launch.set_index(["geoid", "sex", "age_band_start"])
+    assert cell.loc[("3611500001", "M", 10), "special_population"] == 60.0
+    assert cell["special_population"].sum() == 70.0
+    assert (cell["population"] >= cell["special_population"]).all()
+
+    household = cell["population"].astype(float) - cell["special_population"].astype(float)
+    assert household.groupby("geoid").sum().loc["3611500001"] == pytest.approx(930.0)
+    parent_m = PARENT[PARENT["sex"] == "M"].set_index("age_band_start")["population"]
+    assert household.xs("M", level="sex").groupby("age_band_start").sum().loc[10] == pytest.approx(
+        parent_m[10] - 60.0)
+
+    summary = town_launch_summary(launch).set_index("geoid")
+    alpha = summary.loc["3611500001"]
+    assert alpha["special_total"] == 70.0 and alpha["population"] == pytest.approx(1000.0)
+    assert alpha["control_factor"] == pytest.approx(930.0 / (alpha["raw_total"] - 70.0))
+    assert summary.loc["3611500002", "special_total"] == 0.0
+
+    notes = launch.drop_duplicates("geoid").set_index("geoid")["notes"]
+    assert "70 are state prisoners" in notes["3611500001"]
+    assert "state prisoners" not in notes["3611500002"]
+
+
+def test_no_special_population_gives_zero_column():
+    launch = _build()
+    assert (launch["special_population"] == 0).all()
+    assert (town_launch_summary(launch)["special_total"] == 0).all()
+
+
+def test_special_population_for_unknown_town_or_cell_raises():
+    with pytest.raises(ValueError, match="towns not in detail"):
+        _build(special=SPECIAL.assign(geoid="3611599999"))
+    with pytest.raises(ValueError, match="cells not in detail"):
+        _build(special=SPECIAL.assign(age_band_start=40))
+
+
+def test_special_population_larger_than_a_published_total_raises():
+    big = SPECIAL.assign(population=[5000.0, 0.0])
+    with pytest.raises(ValueError, match="exceeds a published total"):
+        _build(special=big)

@@ -105,8 +105,8 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
   standing goal's "fill in components" means **county** components.
   Under Vintage 2025 nothing is filled and forecasts are unchanged.
   Notebook 13 §6 audits the fill-in. **232 tests pass.**
-- **Done 2026-11-30 on `feat/town-launch-2025` (pushed, awaiting
-  go-ahead to merge to `main`):** towns launch from **2025** (published
+- **Done 2026-11-30 on `feat/town-launch-2025` (merged to `main`
+  2026-12-01):** towns launch from **2025** (published
   town totals) and run to 2050, via `popfc.launch_towns`. Launch split
   = ACS 2020-2024 structure, blended toward the county (`K = 8000`),
   aged three years, fitted to published town totals and the county's
@@ -118,8 +118,8 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
   **249 tests pass.** Details: `docs/changelog.md`, `docs/methodology.md`
   §"Town launch population".
 - **Done 2026-12-01 on `feat/household-migration` (branches from
-  `feat/town-launch-2025`; pushed, awaiting go-ahead to merge both to
-  `main`):** state prisoners are a **special population**. The user
+  `feat/town-launch-2025`; merged to `main` 2026-12-01 on the user's
+  go-ahead):** state prisoners are a **special population**. The user
   asked how the town forecasts looked; 16 of 17 bent downward at 2025.
   Cause: the county forecast was carrying forward the 2022-2024
   emptying of Great Meadow Correctional Facility as about 300 men a
@@ -141,12 +141,11 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
 - **`feat/yearly-component-tables`** is merged up to `main` at
   `5ad82e2` (before the launch merges) and parked. It still hard-codes
   `BASE_YEAR = 2024` and assumes town years 2022-2047.
-- **Next steps, in order:** (1) merge `feat/town-launch-2025` and
-  `feat/household-migration` to `main` on the user's go-ahead; (2)
-  decide whether the baseline should rest on 2020-2025 migration alone
-  or a longer window; (3) a backtest of the county forecast, so later
-  method changes have a yardstick; (4) calibrate deaths (#29); (5)
-  finish or drop the yearly component tables.
+- **Next steps, in order:** (1) decide whether the baseline should
+  rest on 2020-2025 migration alone or a longer window; (2) a backtest
+  of the county forecast, so later method changes have a yardstick;
+  (3) calibrate deaths (#29); (4) finish or drop the yearly component
+  tables.
 
 **Where things stood on 2026-05-29:** Phases 1–5 plus the full post-review program are
 complete and merged to `main`. Since the V2025 data refresh the project
@@ -515,15 +514,14 @@ Copy-paste into a new session to continue:
 > **Status: Phases 1-5 plus the full post-review program are COMPLETE and merged
 > to main.** The pipeline (Notebooks 01-10) runs clean end-to-end via `make
 > run-all` in ~45s. The forecast launches from **2025**, the latest year with a
-> published county total, footed to that total by `popfc.launch` (on `main`
-> since 2026-11-30); Washington baseline 2050 is **48,298** (−18.6% from 59,353
-> in 2025). County components of change are filled and labeled through the
-> launch year (232 tests on `main`). Branch `feat/town-launch-2025`
-> (2026-11-30) launches the **towns** from the published 2025 town totals and
-> runs them to 2050. Branch `feat/household-migration` (2026-12-01, on top of
-> it) sets the **state prison population** aside before measuring migration and
-> holds it at its launch-year level; Washington's baseline 2050 moved from
-> 48,298 to 54,224. Check whether both have merged; **263 tests pass** there.
+> published county total, footed to that total by `popfc.launch`. County
+> components of change are filled and labeled through the launch year. The
+> **towns** launch from the published 2025 town totals and run to 2050. The
+> forecast sets the **state prison population** aside before measuring
+> migration and holds it at its launch-year level (county and Fort Ann).
+> Washington baseline 2050 is **54,224** (−8.6% from 59,353 in 2025; it was
+> 48,298 before the prison fix). All of this is on `main` since 2026-12-01;
+> **263 tests pass**.
 >
 > **Where to find current state:** `docs/changelog.md` is the canonical
 > "what we did recently" record (newest first) — read it for the latest

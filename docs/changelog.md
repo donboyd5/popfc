@@ -11,7 +11,7 @@ the substantive changes. Entries are newest first.
 
 ---
 
-## 2026-12-01 — `feat/household-migration` (pushed, not yet merged to main)
+## 2026-12-01 — `feat/household-migration` (merged to main 2026-12-01)
 
 Branches from `feat/town-launch-2025`. **Changes the county forecast
 and the town forecasts.**
@@ -98,7 +98,7 @@ files).
 
 ---
 
-## 2026-11-30 — `feat/town-launch-2025` (pushed, not yet merged to main)
+## 2026-11-30 — `feat/town-launch-2025` (merged to main 2026-12-01)
 
 > The town results and the Fort Ann weakness described in this entry
 > were superseded the next day by `feat/household-migration` (above).

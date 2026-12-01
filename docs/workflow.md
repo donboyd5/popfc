@@ -44,7 +44,8 @@ If you came here asking "do I run a script or open each notebook?" — the short
                                        ▼
   Notebook 09 → town_forecasts.parquet              (Hamilton-Perry per MCD,
                                                      constrained to county totals,
-                                                     17 Washington towns, 2022 → 2047,
+                                                     17 Washington towns, launched from
+                                                     published 2025 town totals → 2050,
                                                      5-year cadence)
                                        │
                                        ▼
@@ -89,7 +90,8 @@ That's it. The headline outputs are:
 - `data_interim/county_agesex.parquet`         — historical age × sex
 - `data_interim/launch_population.parquet`     — launch-year age × sex with per-row provenance
 - `data_interim/county_forecasts.parquet`      — county projections, launch year (2025) → 2050
-- `data_interim/town_forecasts.parquet`        — Washington town projections 2022 → 2047
+- `data_interim/town_launch_population.parquet` — town launch-year age band × sex with per-row provenance
+- `data_interim/town_forecasts.parquet`        — Washington town projections, launch year (2025) → 2050
 - `data_final/*`                                — cleaned CSV+parquet exports for downstream use (Notebook 10)
 
 For consumers who don't need the full pipeline, `data_final/` is the
@@ -135,10 +137,14 @@ Washington).
 
 ### 04 — External data quick-look
 
-**Reads:** ACS via API (cached) + NCHS life tables
-**Writes:** `life_tables.parquet`
+**Reads:** ACS via API (cached) + NCHS life tables + NYS DOCCS state
+prison counts (data.ny.gov, cached)
+**Writes:** `life_tables.parquet`, `special_population.parquet`
 **Diagnostic:** ACS county totals vs reconciled PEP at the 5-year midpoint;
-quick looks at foreign-born share, mover share, age structure.
+quick looks at foreign-born share, mover share, age structure; state
+prison population against the Census Bureau's group-quarters estimates.
+Rerunning this notebook rewrites `life_tables.parquet`, so rerun 05 and
+06 after it.
 
 ### 05 — Fertility prep
 
@@ -158,38 +164,51 @@ rates (S(x)=L(x+1)/L(x), boundary at age 100 via Preston's combined formula).
 
 ### 07 — Migration prep
 
-**Reads:** `county_agesex.parquet`, `life_tables.parquet`
-**Writes:** `net_migration_rates.parquet`
+**Reads:** `county_agesex.parquet`, `life_tables.parquet`,
+`special_population.parquet`, `county_components.parquet`
+**Writes:** `net_migration_rates.parquet`, `net_migration_components.parquet`
 **Method:** residual method — net migration is what's left after
-projecting last year's pop forward by survival. Averaged across the
-2020-21, 2021-22, 2022-23, 2023-24 year-pairs (4 pairs) to reduce noise.
+projecting last year's pop forward by survival, measured on the
+population without state prisoners. Averaged across every year-pair in
+the Census single-year-of-age file (2020-21 through 2024-25 under
+Vintage 2025) to reduce noise. §2b shows what removing prisoners changes.
 
 ### 08 — County forecast
 
 **Reads:** survival, asfr, net_mig, `county_agesex.parquet`,
-`population_reconciled.parquet`, `county_components.parquet`
+`population_reconciled.parquet`, `county_components.parquet`,
+`special_population.parquet`
 **Writes:** `county_forecasts.parquet`, `launch_population.parquet`,
 `launch_summary.parquet`, `launch_components.parquet`,
 `launch_component_coverage.parquet`
 **Method:** sets the launch year to the latest year with a published
 county total, builds the launch population with `popfc.launch` (footed
 to that total, every value labeled observed / controlled / estimated),
-then runs the cohort-component engine in `popfc.models.cohort_component`
+sets the state prison population aside (§1a), then runs the
+cohort-component engine in `popfc.models.cohort_component` on the rest
 for Washington + 5 validation counties to 2050 under three scenarios
-(low / baseline / high). Overlays the Cornell PAD benchmark. Stops if a
+(low / baseline / high), and adds the prison population back at its
+launch-year level. Overlays the Cornell PAD benchmark. Stops if a
 Census PEP component of change does not reach the launch year.
 
 ### 09 — Town forecast
 
-**Reads:** ACS B01001 for Washington MCDs (cached, two vintages —
-2015-2019 and 2020-2024) + `county_forecasts.parquet`
-**Writes:** `town_forecasts.parquet`
-**Method:** Hamilton-Perry per town (17 MCDs in Washington County) using
-empirical cohort-change ratios from the two ACS vintages, with CCRs
-capped at `[0.5, 2.0]` to dampen small-area sampling noise. CWR closure
-for the 0-4 band. Projections at 5-year cadence (2022, 2027, 2032, 2037,
-2042, 2047). At each forecast year, town totals are pro-rata constrained
-to the matching county forecast under each scenario.
+**Reads:** ACS B01001 for Washington MCDs (cached), `town_agesex_history.parquet`,
+`town_total_pop_history.parquet` (published town totals),
+`launch_population.parquet`, `county_forecasts.parquet`
+**Writes:** `town_forecasts.parquet`, `town_launch_population.parquet`,
+`town_launch_summary.parquet`
+**Method:** sets the town launch year to the latest year with a published
+total for every town (it must equal the county launch year). Builds the
+launch population with `popfc.launch_towns`: ACS 2020-2024 structure,
+blended toward the county structure, aged three years, fitted to the
+published town totals and the county's published age × sex population.
+Fort Ann's state prisoners are set aside throughout and added back at
+the launch-year count. Then Hamilton-Perry per town with multi-vintage cohort-change ratios
+(capped at `(0.85, 1.20)`, shrunk toward the county) and a shrunk
+child-woman ratio, at 5-year cadence (2025, 2030, ..., 2050). At each
+forecast year an IPF column constraint makes the towns sum to the county
+forecast in every sex × age band, under each scenario.
 
 ### 10 — Final summary
 
@@ -325,9 +344,9 @@ changes needed.
 ## Phase 4 — town forecasts (delivered in Notebook 09)
 
 Hamilton-Perry projector applied to each of Washington's 17 towns,
-with town totals pro-rata constrained to the Notebook 08 county
-forecast under each scenario. Outputs are at 5-year cadence (2022,
-2027, ..., 2047).
+launched from the published town totals and constrained to the
+Notebook 08 county forecast under each scenario. Outputs are at 5-year
+cadence (2025, 2030, ..., 2050).
 
 For very small towns (Putnam at 540, Dresden at 551, Hampton at
 1,145), ACS sampling noise produces noisy per-cohort CCRs that can

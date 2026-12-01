@@ -361,6 +361,51 @@ that's invisible). For total-pop forecasts the level dominates.
 Implementation: `popfc.models.fertility.NCHS_ASFR_REFERENCE_SCHEDULE` +
 `build_county_year_asfr()`.
 
+### Special populations — state prisoners are set aside
+
+The Census Bureau counts state prisoners where they are held. They do
+not age in place, have children in the county, or come and go at the
+rates residents do, and their number changes by administrative
+decision. A residual-method migration rate reads a prison drawdown as
+out-migration and would repeat it every year of the forecast.
+
+So the forecast follows the standard practice for sub-state
+projections (`popfc.special_pop`):
+
+1. **Subtract** the state prison population, by age and sex, from the
+   population before measuring migration (Notebook 07) and before
+   running the engine (Notebook 08).
+2. **Project** the rest.
+3. **Add back** the prison population at its launch-year level, with
+   its launch-year age × sex mix, in every forecast year.
+
+The counts are the state's own: people under custody on March 31 of
+each year since 2008, by facility, sex, and age (NYS DOCCS,
+`popfc.data.nysdoccs`). We also remove the year-to-year change in the
+prison population from the published domestic and net migration
+components, so that the domestic/international split and the scenario
+reference windows describe residents.
+
+**What it assumes:** each county's state prison population stays at
+its launch-year level. A closure or reopening moves the county total
+one-for-one.
+
+**What it leaves in:** nursing homes (their residents come from and
+die out of the local population, which survival rates already
+describe), county jails, federal prisons, and college dormitories.
+
+**Timing:** the prison counts are for March 31 and the population
+estimates for July 1, and the Census Bureau's timing of a drawdown can
+differ by a year. A multi-year average of adjusted migration is
+reliable; a single year is noisy.
+
+**Washington County:** the state prison population fell from 2,156 in
+2020 to 640 in 2025 as Great Meadow Correctional Facility closed.
+Measured on the total population, men's net migration was −212 a year
+and women's −10. Without prisoners, men's is +81 and women's −10, in
+line with the gap between men and women in the five comparison
+counties.
+
 ### Net migration via the residual method
 
 Direct measurement of county net migration would require census-style
@@ -647,6 +692,68 @@ is inherently uncertain. v3 town forecasts are more defensible than
 v2, not authoritative. The remaining structural improvement
 (Notebook-12 recommendation #2 — extend IPF to county age × sex row
 marginals, not just totals) is deferred.
+
+### Town launch population — published totals, estimated split (v4)
+
+Towns launch from the same year as the county: the latest year with a
+published total (2025 under Vintage 2025). The Census Bureau publishes
+a July 1 total for every town every year. It publishes no town age × sex
+detail; the only source is the ACS 5-year file, centered two years
+before its last year (2022 for ACS 2020-2024). A newer ACS never closes
+the gap. So the town launch population is always an estimate, built by
+`popfc.launch_towns.build_town_launch_population` to agree with
+everything that is published:
+
+1. **Start** from each town's ACS age × sex structure, scaled to the
+   town's published total for the ACS center year.
+2. **Blend** the town's age × sex shares toward the county's:
+   `share = w · share_town + (1 − w) · share_county`, `w = P / (P + 8000)`.
+   Kingsbury (12,800) keeps about 60% of its own structure; a town of
+   1,000 keeps about 11%.
+3. **Age forward**: move the structure toward the town model's next
+   5-year projection by the share of the step that has elapsed (three
+   fifths, for 2022 → 2025).
+4. **Fit** all towns together by two-way iterative proportional
+   fitting, so each town sums to its published launch-year total and
+   the towns sum to the county's launch-year population in every sex ×
+   age band. (The 17 published town totals sum exactly to the published
+   county total.)
+
+Every value is `estimated`. Each row of `town_launch_population.parquet`
+carries the pre-fit value, the published town total and its vintage, the
+ACS vintage, and a plain-language note. A town whose published total is
+more than 10% from its pre-fit total gets a caution in the note.
+
+**Why blend.** A town's ACS age detail is a small sample. Notebook 13 §7
+tests the launch against the 2010 and 2020 censuses, which count every
+town by age and sex. For Washington's towns, ACS centered 2017 → 2020
+Census, the share of population in the wrong sex × age cell was 13.1%
+for the un-aged ACS structure, 10.4% aged, and 6.3% blended and aged
+(with prisoners set aside, below). Even an ACS centered on the census
+year scored 15.3%. Across about 1,000 NY towns and both censuses,
+`K = 8000` beat both extremes in every test; the gain is largest for
+towns under 10,000 and vanishes above 50,000. In Washington's one test
+the county's structure alone scored 5.7%, slightly better than the
+blend; statewide it scores worse, so we keep the blend.
+
+**State prisoners.** Fort Ann holds the county's state prisons. The
+town model runs on residents: prisoners are taken out of the ACS
+structure and the ACS history before steps 1 to 3 and before cohort
+change ratios are computed, held out of step 4, and added back at the
+launch-year count by age and sex (see "Special populations" above).
+`special_population` in the launch file records them. Against the 2020
+Census this cut Fort Ann's error from 13.5% to 4.2%.
+
+**Where it is weak.**
+
+- **Ages 85+ before the fit (issue #28).** The CCR cap of (0.85, 1.20)
+  floors survival at the oldest ages, where the true five-year ratio is
+  about 0.55. The fit to the county's published age × sex removes the
+  excess equally in every town, so launch and forecast values are close
+  to unaffected; `raw_population` at 85+ is overstated.
+
+After the launch year the town model is unchanged from v3 (below), now
+projecting 2025 → 2050 in 5-year steps.
 
 ### Hamilton-Perry
 

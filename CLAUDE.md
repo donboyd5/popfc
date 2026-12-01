@@ -9,7 +9,11 @@ Durable rules for anyone (human or AI) working in this repo. These are not prefe
 1. **Never work directly on `main`.** All commits — code AND docs — land on dedicated branches and only reach `main` via a branch merge.
 2. **Code changes** go on a feature branch (`feat/...`, `fix/...`, etc.) in the primary working tree at `/home/donboyd5/Documents/code_projects/popfc/`.
 3. **Docs changes** (anything under `docs/`, plus root-level docs like `README.md` and this file) go on the long-lived `docs/main` branch via the worktree at `/home/donboyd5/Documents/code_projects/popfc/.worktree-docs/`. The worktree is always pinned to `docs/main`.
-4. **Merging to `main`** is solo-repo lightweight: fast-forward-merge the relevant branch into `main` locally and push when a phase or feature is genuinely finished. **Do not merge to `main` without the user's explicit go-ahead.** PRs are optional and only used when the user wants CI checks, the GitHub diff UI, or a formal review pause.
+4. **Merging to `main` goes through a GitHub pull request.** When a branch is genuinely finished, push it and open a pull request against `main` (`gh pr create`). The merge happens on GitHub, never as a local merge that is then pushed. **Do not merge a pull request without the user's explicit go-ahead**: the user merges it on GitHub, or tells Claude to run `gh pr merge`.
+   - **Merge commit, not squash or rebase.** `docs/main` is long-lived; squashing or rebasing it would make it diverge from `main`.
+   - **Code and docs travel in separate pull requests** (the feature branch, then `docs/main`). Each description names the one it pairs with. Merge the code first.
+   - **Each description states what was run**: the test count and whether the full pipeline (`make run-all`) ran. No CI runs on this repo, so that statement is the only record.
+   - **After a merge**, fetch and fast-forward the local `main` (`git fetch origin main:main` from a branch other than `main`).
 5. **Push periodically.** Both feature branches and `docs/main` should be pushed to GitHub regularly so nothing important lives only on the local machine.
 6. **Never use destructive git commands** (`push --force`, `reset --hard`, `branch -D`, `clean -f`, `--no-verify`) without explicit user instruction. Investigate before deleting unfamiliar branches or files — they may be in-progress work.
 7. **Defer deferred work to GitHub issues** via `gh issue create` rather than scattering TODOs in code.

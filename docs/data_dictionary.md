@@ -170,7 +170,31 @@ Single-year survival rates derived from period life tables.
 
 Coverage: 606 rows (6 slices × 101 rates per slice).
 
+### `special_population.parquet` (Notebook 04) — UNDER_CUSTODY_COLUMNS
+
+State prison population: people under custody on March 31 of each
+year, 2008 on, for every NYS DOCCS facility. The forecast sets this
+population aside (methodology, "Special populations").
+
+| Column | Description |
+|--------|-------------|
+| `state_fips`, `county_fips`, `geoid`, `geography` | County the facility stands in |
+| `mcd_geoid` | Town the facility stands in, where verified (Washington County only); otherwise null |
+| `year` | Snapshot year (count is for March 31) |
+| `facility` | Facility name, housing units rolled up |
+| `housing_unit` | The source's own housing facility name |
+| `sex`, `age` | `M` / `F`; single year of age |
+| `population` | People |
+| `source`, `vintage`, `notes` | `nysdoccs`, `doccs_under_custody` |
+
+Raw file: `data_raw/nysdoccs/under_custody_by_facility_sex_age.csv`
+(counts by snapshot year × housing facility × gender × age, from
+data.ny.gov `55zc-sp6m`).
+
 ### `net_migration_rates.parquet` (Notebook 07) — NET_MIGRATION_RATES_COLUMNS
+
+Rates are measured on the population without state prisoners. `notes`
+says so for every county that has had a state prison.
 
 Per-source-age net migration rates by the residual method.
 
@@ -316,6 +340,7 @@ towns, with per-row provenance. Built by
 | `value_status`       | `estimated` (ACS structure aged to the launch year) or `controlled` (ACS already centered on the launch year) |
 | `method`             | e.g. `acs_structure_aged_3yr_fitted_to_town_total_and_county_agesex` |
 | `raw_population`     | Value after blending and ageing, before fitting to published totals |
+| `special_population` | Part of `population` and `raw_population` that is state prisoners (zero outside Fort Ann) |
 | `control_total`      | Published town total the town's cells sum to |
 | `control_source`, `control_vintage` | e.g. `census_pep`, `v2025_subest` |
 | `detail_year`, `detail_source`, `detail_vintage` | ACS structure we started from: center year, `census_acs5`, `acs5_2020_2024` |
@@ -324,9 +349,10 @@ towns, with per-row provenance. Built by
 
 ### `town_launch_summary.parquet` (Notebook 09) — TOWN_LAUNCH_SUMMARY_COLUMNS
 
-One row per town: `population`, `raw_total`, `control_total`,
-`control_factor` (= `control_total / raw_total`), status, method,
-sources, and `notes`. 17 rows.
+One row per town: `population`, `raw_total`, `special_total` (state
+prisoners), `control_total`, `control_factor` (published total over
+pre-fit total, both without prisoners), status, method, sources, and
+`notes`. 17 rows.
 
 ### `subcounty_decennial_agesex.parquet` (`scripts/build_decennial_subcounty_history.py`)
 

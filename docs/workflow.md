@@ -137,10 +137,14 @@ Washington).
 
 ### 04 — External data quick-look
 
-**Reads:** ACS via API (cached) + NCHS life tables
-**Writes:** `life_tables.parquet`
+**Reads:** ACS via API (cached) + NCHS life tables + NYS DOCCS state
+prison counts (data.ny.gov, cached)
+**Writes:** `life_tables.parquet`, `special_population.parquet`
 **Diagnostic:** ACS county totals vs reconciled PEP at the 5-year midpoint;
-quick looks at foreign-born share, mover share, age structure.
+quick looks at foreign-born share, mover share, age structure; state
+prison population against the Census Bureau's group-quarters estimates.
+Rerunning this notebook rewrites `life_tables.parquet`, so rerun 05 and
+06 after it.
 
 ### 05 — Fertility prep
 
@@ -160,25 +164,31 @@ rates (S(x)=L(x+1)/L(x), boundary at age 100 via Preston's combined formula).
 
 ### 07 — Migration prep
 
-**Reads:** `county_agesex.parquet`, `life_tables.parquet`
-**Writes:** `net_migration_rates.parquet`
+**Reads:** `county_agesex.parquet`, `life_tables.parquet`,
+`special_population.parquet`, `county_components.parquet`
+**Writes:** `net_migration_rates.parquet`, `net_migration_components.parquet`
 **Method:** residual method — net migration is what's left after
-projecting last year's pop forward by survival. Averaged across the
-2020-21, 2021-22, 2022-23, 2023-24 year-pairs (4 pairs) to reduce noise.
+projecting last year's pop forward by survival, measured on the
+population without state prisoners. Averaged across every year-pair in
+the Census single-year-of-age file (2020-21 through 2024-25 under
+Vintage 2025) to reduce noise. §2b shows what removing prisoners changes.
 
 ### 08 — County forecast
 
 **Reads:** survival, asfr, net_mig, `county_agesex.parquet`,
-`population_reconciled.parquet`, `county_components.parquet`
+`population_reconciled.parquet`, `county_components.parquet`,
+`special_population.parquet`
 **Writes:** `county_forecasts.parquet`, `launch_population.parquet`,
 `launch_summary.parquet`, `launch_components.parquet`,
 `launch_component_coverage.parquet`
 **Method:** sets the launch year to the latest year with a published
 county total, builds the launch population with `popfc.launch` (footed
 to that total, every value labeled observed / controlled / estimated),
-then runs the cohort-component engine in `popfc.models.cohort_component`
+sets the state prison population aside (§1a), then runs the
+cohort-component engine in `popfc.models.cohort_component` on the rest
 for Washington + 5 validation counties to 2050 under three scenarios
-(low / baseline / high). Overlays the Cornell PAD benchmark. Stops if a
+(low / baseline / high), and adds the prison population back at its
+launch-year level. Overlays the Cornell PAD benchmark. Stops if a
 Census PEP component of change does not reach the launch year.
 
 ### 09 — Town forecast
@@ -193,7 +203,8 @@ total for every town (it must equal the county launch year). Builds the
 launch population with `popfc.launch_towns`: ACS 2020-2024 structure,
 blended toward the county structure, aged three years, fitted to the
 published town totals and the county's published age × sex population.
-Then Hamilton-Perry per town with multi-vintage cohort-change ratios
+Fort Ann's state prisoners are set aside throughout and added back at
+the launch-year count. Then Hamilton-Perry per town with multi-vintage cohort-change ratios
 (capped at `(0.85, 1.20)`, shrunk toward the county) and a shrunk
 child-woman ratio, at 5-year cadence (2025, 2030, ..., 2050). At each
 forecast year an IPF column constraint makes the towns sum to the county

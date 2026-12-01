@@ -11,7 +11,97 @@ the substantive changes. Entries are newest first.
 
 ---
 
+## 2026-12-01 — `feat/household-migration` (pushed, not yet merged to main)
+
+Branches from `feat/town-launch-2025`. **Changes the county forecast
+and the town forecasts.**
+
+**The problem.** The user asked how the town forecasts look. Sixteen of
+17 towns bent downward at 2025: the 16 towns other than Fort Ann lost
+0.1% a year from 2020 to 2025, and the forecast had 15 of them losing
+0.3% to 1.1% a year from 2025 on. The cause was in the county forecast.
+Great Meadow Correctional Facility (Fort Ann) emptied between 2022 and
+late 2024; the county's state prison population fell from 2,156 (2020)
+to 640 (2025), which is nearly all of the fall in its group-quarters
+estimate (2,938 to 1,494). Notebook 07 averages residual-method
+migration over 2020-2025, so it read the drawdown as about 300 men a
+year moving away, and the baseline repeated that every year to 2050.
+
+**The fix: treat state prisoners as a special population.**
+
+- **Data.** `popfc.data.nysdoccs` loads the state's count of people
+  under custody on March 31 of each year since 2008, by facility, sex,
+  and age (data.ny.gov `55zc-sp6m`), and assigns each facility to its
+  county. Checked against the 2020 Census count of adult correctional
+  group quarters by county (Washington 2,156 against 2,193; Columbia
+  101 against 101). Notebook 04 §7b writes `special_population.parquet`.
+- **`popfc.special_pop`.** Subtract the special population from a
+  population by age and sex; add it back at a fixed level; remove its
+  year-to-year change from published migration components.
+- **Notebook 07.** Migration rates are measured on the population
+  without state prisoners. Published `domestic_mig` and `net_mig` have
+  the change in the prison population removed before the
+  domestic/international split.
+- **Notebook 08.** The engine projects the population without
+  prisoners and adds the launch-year prison population back, by age and
+  sex, in every forecast year. Scenario reference windows use the same
+  basis.
+- **Notebook 09.** Fort Ann's prisoners are taken out of the ACS
+  structure and the ACS history before blending, ageing, and cohort
+  change ratios; held out of the launch fit; and added back.
+  `build_town_launch_population` takes `special=` and records
+  `special_population` per row.
+
+**Results, Washington County.**
+
+| | Before | After |
+|---|---|---|
+| Implied net migrants a year, men | −212 | +81 |
+| Implied net migrants a year, women | −10 | −10 |
+| Baseline 2050 | 48,298 (−18.6%) | 54,224 (−8.6%) |
+| Low / high 2050 | 43,966 / 52,172 | 43,690 / 56,155 |
+| Baseline decline, % a year, 2025-2040 | −0.72 | −0.25 |
+
+The five comparison counties barely move (Essex and Columbia have small
+state prisons; the other three have none).
+
+**Results, towns (baseline 2025 → 2050).** Sixteen towns decline, from
+Easton (−21%) to Fort Edward (−1%); Whitehall grows 19%. Fort Ann is
+−9% (was −23%). The systematic bend at 2025 is gone: the county's first
+five forecast years run −0.13% a year, against −0.10% a year for the 16
+non-prison towns over 2020-2025.
+
+**Audit (Notebook 13 §7, 2017 → 2020 Census).** Setting prisoners aside
+cuts Fort Ann's share of population in the wrong sex × age cell from
+13.5% to 4.2%, and all 17 towns from 7.2% to 6.3%.
+
+**What to know about the new baseline.**
+
+- It rests on 2020-2025 migration, which for Washington is the best
+  five-year window since 2010 once the prison change is removed
+  (+0.31% a year; the 2012-2016 window was −0.42%). So the high scenario
+  differs from the baseline only by fertility, and the baseline sits
+  near the top of the range. The low scenario uses the 2012-2016 window.
+- It holds Washington Correctional Facility at 640 people.
+- Whitehall's growth has a real basis (it was the youngest town in the
+  2020 Census, 26% under 20, and the only town whose share of children
+  rose from 2010), but +19% with a third of the town under 20 by 2050
+  is probably too strong.
+
+**Issues.** #27 addressed. New: #29 (the engine's implied deaths run
+about 20% below published deaths; the offsetting error sits in
+migration at older ages) and #30 (special-population follow-ups:
+timing, jails and federal prisons, towns outside Washington County).
+
+**Tests:** 263 pass (14 new). `data_raw/MANIFEST.toml` regenerated (128
+files).
+
+---
+
 ## 2026-11-30 — `feat/town-launch-2025` (pushed, not yet merged to main)
+
+> The town results and the Fort Ann weakness described in this entry
+> were superseded the next day by `feat/household-migration` (above).
 
 The **town forecast now launches from 2025**, the latest year with a
 published total for every town, and runs to 2050 (was 2022 → 2047).

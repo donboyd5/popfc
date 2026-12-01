@@ -170,6 +170,46 @@ Single-year survival rates derived from period life tables.
 
 Coverage: 606 rows (6 slices × 101 rates per slice).
 
+### `county_agesex_history.parquet` (Notebook 14) — HISTORY_COLUMNS
+
+County population by sex and single year of age (top code 85), July 1,
+1990 to the launch year, all 62 NY counties. One series built for the
+back-test from three sources.
+
+| Column | Description |
+|--------|-------------|
+| `state_fips`, `county_fips`, `geoid`, `geography` | County |
+| `year`, `sex`, `age` | July 1 year; `M` / `F`; single year of age |
+| `population` | People |
+| `value_status` | `observed` (as published) or `controlled` (2010-2019: fitted to intercensal age groups) |
+| `method` | How the value was made |
+| `raw_population` | The published single-year value before fitting |
+| `source`, `vintage`, `notes` | `nchs_bridged` (1990-2009), `nchs_bridged+census_pep` (2010-2019), `census_sya` (2020 on) |
+
+Raw files: `data_raw/cdc/bridged_race/*.zip` (NCHS; not in git) and
+`data_raw/census/2010-2020/intercensal/cc-est2020int-agesex-36.csv`.
+
+### `county_backtest_totals.parquet` (Notebook 14) — BACKTEST_TOTAL_COLUMNS + errors
+
+One row per county × method × launch year × forecast year.
+
+| Column | Description |
+|--------|-------------|
+| `geoid`, `geography` | County |
+| `method`, `window` | Method label; migration window in years (0 for "no change") |
+| `launch_year`, `year`, `horizon` | Launch year, forecast year, years between |
+| `forecast`, `actual` | Forecast and published total population |
+| `forecast_residents`, `actual_residents` | The same without state prisoners (missing for methods that do not set them aside) |
+| `special_at_launch`, `special_actual` | State prisoners held in the forecast; state prisoners counted that year |
+| `pct_error`, `abs_pct_error`, `pct_error_residents` | Forecast over published, percent; positive = too high |
+| `launch_population` | Published total in the launch year |
+
+### `county_backtest_age_error.parquet` (Notebook 14)
+
+One row per county × method × launch year × horizon (5, 10, 15, 20,
+25): `misallocated_pct`, the percent of people in the wrong sex ×
+5-year age group.
+
 ### `special_population.parquet` (Notebook 04) — UNDER_CUSTODY_COLUMNS
 
 State prison population: people under custody on March 31 of each

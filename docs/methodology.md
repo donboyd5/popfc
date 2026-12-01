@@ -406,6 +406,48 @@ and women's −10. Without prisoners, men's is +81 and women's −10, in
 line with the gap between men and women in the five comparison
 counties.
 
+### Back-test of the county method (Notebook 14)
+
+**What it does.** `popfc.backtest` launches the county forecast from
+each year 1995-2024, using only the history up to that year, and
+compares the result with what the Census Bureau later published. It
+runs for all 62 counties so that conclusions do not rest on one county.
+
+**The history.** County population by sex and single year of age:
+NCHS bridged-race estimates for 1990-2009 (consistent with the censuses
+at both ends); the same series for 2010-2019, fitted to the Census
+Bureau's intercensal 5-year age groups by sex because the single-year
+figures were never revised after the 2020 census; the Census
+single-year file from 2020.
+
+**The engine** is the production arithmetic on arrays, checked against
+`project_one_county`. Two properties to keep in mind:
+
+- *Survival drops out.* The engine multiplies each cohort by `S + m`,
+  and `m` is measured as the observed cohort ratio minus `S`. With one
+  schedule in both steps, a cohort's forecast depends only on its
+  observed ratios.
+- *Fertility is scaled to infants.* Birth records do not reach back to
+  1990 in this project, so the national age pattern is scaled to the
+  observed number of children under age 1.
+
+**Measures.** Error of the total (forecast over published, percent);
+its mean absolute value and its mean (bias) by years after launch; and
+the percent of people in the wrong sex × 5-year age group. Benchmarks:
+"no change" and a straight line through the last ten years.
+
+**What it found.** A five-year migration window is as accurate as any
+at five years and the least accurate of four at ten years; 15 and 20
+years do best. Pooling a cohort's rates over the window (summed end
+population over summed start population) beats averaging yearly ratios.
+See `docs/changelog.md`, 2026-12-01, for the numbers.
+
+**What it cannot tell us.** It scores the method on revised data, not
+on what was known at the time. Its launch years overlap, so a small
+difference between two methods is not evidence. It cannot score a
+window longer than 20 years or a horizon beyond 15 years for the longer
+windows.
+
 ### Net migration via the residual method
 
 Direct measurement of county net migration would require census-style

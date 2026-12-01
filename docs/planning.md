@@ -133,6 +133,19 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
   of the low-high range; the user has been told. **263 tests pass.**
   Details: `docs/changelog.md`, `docs/methodology.md` §"Special
   populations".
+- **Done 2026-12-01 on `feat/county-backtest` (pull request open):** a
+  **back-test of the county method** for all 62 counties, launches
+  1995-2024 (`popfc.backtest`, Notebook 14), on a new 1990-2025
+  single-year age history for every county
+  (`county_agesex_history.parquet`). Findings: a 5-year migration
+  window is the worst of four at a ten-year horizon (3.7% mean absolute
+  error against 2.9-3.0% for 15 and 20 years); pooled rates beat
+  averaged ratios; the method's real strength is age structure; setting
+  prisoners aside did not improve past accuracy. For Washington a
+  20-year pooled window gives **50,019 in 2050 (−15.7%)** against the
+  production baseline's 54,224 (−8.6%). **Production is unchanged; the
+  window is the user's decision** (recommendation on file: 20 years,
+  pooled). **279 tests pass.**
 - **Open issues:** #28 (the CCR cap floors survival at the oldest
   ages), #29 (engine deaths run about 20% below published deaths; the
   offsetting error is in old-age migration), #30 (special-population
@@ -141,10 +154,11 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
 - **`feat/yearly-component-tables`** is merged up to `main` at
   `5ad82e2` (before the launch merges) and parked. It still hard-codes
   `BASE_YEAR = 2024` and assumes town years 2022-2047.
-- **Next steps, in order:** (1) decide whether the baseline should
-  rest on 2020-2025 migration alone or a longer window; (2) a backtest
-  of the county forecast, so later method changes have a yardstick;
-  (3) calibrate deaths (#29); (4) finish or drop the yearly component
+- **Next steps, in order:** (1) the user decides the baseline's
+  migration window; (2) if it changes, Notebook 07 measures migration
+  on `county_agesex_history.parquet` over that window (pooled), the
+  low/high scenarios are redefined around it, and towns rerun; (3)
+  calibrate deaths (#29); (4) finish or drop the yearly component
   tables.
 
 **Where things stood on 2026-05-29:** Phases 1–5 plus the full post-review program are
@@ -546,10 +560,10 @@ Copy-paste into a new session to continue:
 > - `data_interim/town_forecasts.parquet`   — 17 Washington towns × 3 scenarios × 6 yrs (2025-2050) × age-band × sex (v4: launch from published town totals + structure blend + CCR/CWR shrinkage + IPF)
 > - `data_interim/town_launch_population.parquet` — town launch-year age-band × sex with per-row provenance
 > - `data_final/*` — clean CSV + parquet exports for downstream use
-> - Notebooks: 01-10 forecast pipeline; 11 rural-town descriptive analysis; 12 town-forecast diagnostic/audit; 13 launch fill-in audit
+> - Notebooks: 01-10 forecast pipeline; 11 rural-town descriptive analysis; 12 town-forecast diagnostic/audit; 13 launch fill-in audit; 14 county back-test (`popfc.backtest`; writes `county_agesex_history.parquet`, every county by single year of age, 1990-2025)
 >
 > Key reminders:
-> - **Never work on main.** Code goes on `feat/*` branches; docs go on the long-lived `docs/main` branch via the worktree at `.worktree-docs/`. Both merge into `main` via normal branch flow — **don't merge to main without my go-ahead.** See `CLAUDE.md`.
+> - **Never work on main.** Code goes on `feat/*` branches; docs go on the long-lived `docs/main` branch via the worktree at `.worktree-docs/`. Both reach `main` through GitHub pull requests (merge commit; code and docs in separate pull requests) — **don't merge without my go-ahead.** See `CLAUDE.md`.
 > - Loaders use a **string-first ingestion pattern** — read raw CSVs with `dtype=str`, then explicitly coerce with `coerce_numeric()` from `popfc.data._common`. Apply to any new loader.
 > - Notebooks are generated from `_build_NN_*.py` scripts; outputs are stripped on commit (nbstripout). Edit the `_build` script, regenerate, re-execute — don't hand-edit the `.ipynb`.
 > - `CENSUS_API_KEY` is set in `~/.profile` and in `.claude/settings.local.json` (env); ACS responses are cached under `data_raw/acs/<year>/`.
@@ -558,9 +572,11 @@ Copy-paste into a new session to continue:
 > **What I want to do this session:** [fill in]. Current live thread (2026-11-30):
 > county and towns both launch from 2025 with footing and provenance, and
 > county components of change are filled and labeled through the launch year.
-> Next: decide the baseline's migration window (it now rests on 2020-2025,
-> Washington's best window since 2010), then a county backtest and deaths
-> calibration (issue #29). Still open from 2026-05-29: a **new approach to the
+> The county back-test (Notebook 14, 2026-12-01; check whether its pull request
+> merged) found a 5-year migration window too short: a 20-year pooled window
+> gives Washington 50,019 in 2050 against the production baseline's 54,224.
+> Next: I decide the baseline window; then implement it in Notebooks 07-09, and
+> calibrate deaths (issue #29). Still open from 2026-05-29: a **new approach to the
 > town forecasts**. For
 > new analyses, add a new notebook (`notebooks/NN_<name>.ipynb` + companion
 > `_build_NN_*.py`) rather than modifying existing ones; cut a `feat/<descriptive>`

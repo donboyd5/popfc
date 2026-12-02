@@ -172,18 +172,22 @@ international migration, and the NCHS bridged-race files (to build the
 1990-2025 history)
 **Writes:** `county_agesex_history.parquet`,
 `international_migration_history.parquet`,
-`international_age_pattern.parquet`, `net_migration_rates.parquet`,
+`international_age_pattern.parquet`, `survival_rates_county.parquet`,
+`mortality_calibration.parquet`, `net_migration_rates.parquet`,
 `net_migration_rates_alternatives.parquet`, `migration_by_year.parquet`
 **Method:** builds each county's net international migration per year
-and spreads it by a national age pattern; then measures **domestic**
-migration rates by the residual method, pooled over the 20 year-pairs
-before the launch year, on the population without state prisoners and
-without that year's international migrants. §3a shows migrants by year;
+and spreads it by a national age pattern; scales the state survival
+schedule to each county's published deaths (§2b: once over the window,
+for measuring migration, and once over the last three years, for the
+forecast); then measures **domestic** migration rates by the residual
+method, pooled over the 20 year-pairs before the launch year, on the
+population without state prisoners and without that year's
+international migrants. §3a shows migrants by year;
 §3b shows what removing prisoners changes; §4 checks the rates.
 
 ### 08 — County forecast
 
-**Reads:** survival, asfr, net_mig, `county_agesex.parquet`,
+**Reads:** `survival_rates_county.parquet`, asfr, net_mig, `county_agesex.parquet`,
 `population_reconciled.parquet`, `county_components.parquet`,
 `special_population.parquet`
 **Writes:** `county_forecasts.parquet`, `launch_population.parquet`,
@@ -202,7 +206,8 @@ launch-year level. Each scenario sets fertility, domestic migration
 (§2a: the county's 20-year average, worst, and best five-year
 stretch), and international migration (§2b: a national level times
 the county's share; the constants at the top of the notebook set the
-level). §5c changes one assumption at a time. Overlays the Cornell PAD benchmark. Stops if a
+level). §5c changes one assumption at a time. §7a checks that forecast
+deaths join the published deaths. Overlays the Cornell PAD benchmark. Stops if a
 Census PEP component of change does not reach the launch year.
 
 ### 09 — Town forecast

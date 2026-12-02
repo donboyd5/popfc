@@ -11,6 +11,110 @@ the substantive changes. Entries are newest first.
 
 ---
 
+## 2026-12-02 — `feat/deaths-calibration` (pull request open, not merged)
+
+**Changes the production forecast.** Closes issue #29: the county
+engine's implied deaths ran about 20% below published deaths for
+Washington County.
+
+**Cause.** Every county used the NY State survival schedule, and
+Washington a USALEEP-adjusted schedule that implied death rates 5%
+below the state's. Washington's published deaths for 2023-2025 are 16%
+above what the state schedule implies. The residual method recorded the
+missing deaths as out-migration, so the forecast had too few deaths and
+too much out-migration.
+
+**Fix.** `popfc.models.mortality.calibrate_survival_to_deaths` keeps
+the state's age pattern and finds one scale `k` per county so that
+survival `S(x) ** k` reproduces the county's published deaths. Across
+the 62 counties `k` runs from 0.61 (New York County) to 1.29
+(Montgomery). Notebook 07 §2b does it twice:
+
+- for measuring migration, `k` matches deaths over the 20-year window;
+- for the forecast, `k` matches deaths of 2023-2025.
+
+| County | k, 2006-2025 | k, 2023-2025 | Published deaths a year, 2023-2025 | Forecast deaths, 2026 |
+|---|---|---|---|---|
+| Washington | 1.083 | 1.161 | 777 | 786 |
+| Saratoga | 0.911 | 0.871 | 2,183 | 2,335 |
+| Warren | 0.996 | 0.929 | 755 | 804 |
+| Rensselaer | 1.093 | 1.086 | 1,655 | 1,707 |
+| Essex | 0.988 | 1.056 | 506 | 524 |
+| Columbia | 0.966 | 0.873 | 708 | 751 |
+
+**A choice inside the fix.** The issue proposed one schedule for both
+uses. That makes the forecast's deaths right at launch, and leaves its
+total where the cohort method puts it (deaths and migration offset).
+We use two schedules instead: migration measured against the deaths
+that happened over the window, and the forecast run at today's death
+rates. A county whose death rates have moved from their 20-year average
+then shows the move. For Washington the recent rates are about 7%
+higher, worth about 600 people in 2050. Notebook 08 §5c reports both.
+The back-test has not scored the difference.
+
+**Results, 2050 population.**
+
+| County | 2025 | Baseline | Change | Low | High | Baseline before | One schedule for both uses |
+|---|---|---|---|---|---|---|---|
+| Washington | 59,353 | 49,142 | −17.2% | 43,962 | 54,935 | 50,209 | 49,767 |
+| Saratoga | 241,343 | 235,376 | −2.5% | 214,844 | 255,758 | 233,653 | 233,678 |
+| Warren | 65,020 | 53,495 | −17.7% | 49,412 | 57,655 | 52,745 | 52,748 |
+| Rensselaer | 160,510 | 142,769 | −11.1% | 123,902 | 155,925 | 142,655 | 142,644 |
+| Essex | 36,438 | 26,102 | −28.4% | 22,361 | 28,667 | 26,474 | 26,473 |
+| Columbia | 60,168 | 46,645 | −22.5% | 43,125 | 53,776 | 45,680 | 45,684 |
+
+Washington's change from 50,209 has two parts: removing the
+USALEEP-adjusted schedule (−442, to 49,767) and forecasting at today's
+death rates (−625, to 49,142). For the other five counties "one schedule
+for both uses" is within 30 people of the earlier baseline, as it
+should be.
+
+**Washington baseline, 2026-2050.** Births 11,696; deaths 22,107
+(was 19,442); domestic migration −325 (was −1,929); international
++525. Nearly all of the projected decline is deaths exceeding births.
+Washington's measured domestic migration over 2006-2025 is now a net
+loss of about 20 a year (was 68). Path: 59,353 (2025), 57,869 (2030),
+55,986 (2035), 53,854 (2040), 49,142 (2050).
+
+**Domestic scenario stretches for Washington** (people a year on the
+2025 household population): 20-year average −20; worst −166
+(2012-2016); best +147 (2006-2010).
+
+**Towns.** Rerun; they sum to the county in every year and scenario.
+Baseline 2025 to 2050: 16 towns fall between 10% (Fort Edward) and 28%
+(Easton); Whitehall rises 8% (issue #36).
+
+**Things a reader should know.**
+
+- Washington's death rates relative to the state schedule stepped up
+  after 2020: `k` by single year was 0.94 to 1.09 over 2011-2019 and
+  1.15 to 1.26 over 2021-2025. Several other upstate counties show the
+  same step, and downstate counties the reverse. The published death
+  counts are firm. The scale also depends on the population estimates
+  at the oldest ages, which changed base at 2020.
+- Death rates are held at their 2023-2025 level to 2050. No improvement
+  is assumed.
+- Found on the way, not fixed here: `launch_components.parquet` reports
+  the year ending July 1, 2020 from Vintage 2025, which covers April to
+  June 2020 only (Washington: 164 deaths, labeled `observed`). The
+  forecast does not use that value. Issue #39.
+
+**Also.** `popfc.data.census.full_year_components`;
+`build_windowed_migration_rates` and `residual_migration_by_year`
+accept one schedule per county (`state_geoid=None`); new interim files
+`survival_rates_county.parquet`, `mortality_calibration.parquet`; two
+more variants in `net_migration_rates_alternatives.parquet`; final
+export `mortality_calibration.csv`; charts
+`mortality_scale_by_county.png`, `mortality_deaths_check.png`,
+`forecast_deaths_check.png`; the indexed six-county chart has minor
+grid lines every 5 points; Notebook 14's consistency check allows 4%.
+
+**Verification.** 286 tests pass (6 new). The full pipeline
+(`make run-all`, Notebooks 01-10) ran clean, and Notebooks 11-14 were
+rerun.
+
+---
+
 ## 2026-12-02 — `refactor/remove-rate-decomposition` (merged 2026-12-02, pull requests #37 and #38)
 
 **Removes unused code. Forecasts are unchanged.** With the user's

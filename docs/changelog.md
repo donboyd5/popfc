@@ -11,7 +11,7 @@ the substantive changes. Entries are newest first.
 
 ---
 
-## 2026-12-02 — `refactor/remove-rate-decomposition` (pull request open, not merged)
+## 2026-12-02 — `refactor/remove-rate-decomposition` (merged 2026-12-02, pull requests #37 and #38)
 
 **Removes unused code. Forecasts are unchanged.** With the user's
 go-ahead we deleted the Batch 4b rate decomposition, which the

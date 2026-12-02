@@ -162,8 +162,8 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
   and sum to the county. **295 tests pass.** The user confirmed the
   scenario definitions, the international path after 2035, and the
   share years on 2026-12-02. Follow-ups in issue #36.
-- **Done 2026-12-02 on `refactor/remove-rate-decomposition` (pull
-  request open; not merged):** with the user's go-ahead, removed the
+- **Done 2026-12-02 on `refactor/remove-rate-decomposition` (merged
+  2026-12-02, pull requests #37 and #38):** with the user's go-ahead, removed the
   unused Batch 4b rate decomposition (`decompose_net_migration`, the
   B07001 age-shape functions, the engine's component mode, 15 tests).
   Forecasts are identical before and after. **280 tests pass.** Details: `docs/changelog.md`,
@@ -560,9 +560,8 @@ Copy-paste into a new session to continue:
 > years before launch; international migration is a stated number of people a
 > year (national level × county share). Washington baseline 2050 is **50,209**
 > (−15.4% from 59,353 in 2025; it was 54,224 with one net rate over 2020-2025).
-> All of this is on `main`. **280 tests pass** once the removal of the unused
-> Batch 4b decomposition code merges (branch `refactor/remove-rate-decomposition`;
-> check whether its pull requests merged; 295 before it).
+> The unused Batch 4b rate decomposition code is removed (pull requests #37 and
+> #38). All of this is on `main`. **280 tests pass**.
 >
 > **Where to find current state:** `docs/changelog.md` is the canonical
 > "what we did recently" record (newest first) — read it for the latest

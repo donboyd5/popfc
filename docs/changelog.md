@@ -88,7 +88,7 @@ Baseline 2025 to 2050: 16 towns fall between 10% (Fort Edward) and 28%
 
 - Washington's death rates relative to the state schedule stepped up
   after 2020: `k` by single year was 0.94 to 1.09 over 2011-2019 and
-  1.14 to 1.26 over 2021-2025. Several other upstate counties show the
+  1.15 to 1.26 over 2021-2025. Several other upstate counties show the
   same step, and downstate counties the reverse. The published death
   counts are firm. The scale also depends on the population estimates
   at the oldest ages, which changed base at 2020.

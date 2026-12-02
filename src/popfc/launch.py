@@ -196,12 +196,15 @@ def make_engine_ager(
     *,
     survival_geoid_for: Callable[[str], str] = lambda geoid: "36000",
     top_code_age: int = 85,
+    international: pd.DataFrame | None = None,
 ) -> Ager:
     """Build an ager that advances one county one year with the forecast engine.
 
     The ager uses the same survival and net-migration rates as the
     forecast and the latest county ASFR schedule dated on or before the
-    year it ages from.
+    year it ages from. When `net_mig` holds domestic rates, pass
+    `international` (`geoid`, `year`, `sex`, `age`, `migrants`) so the
+    ager adds those people too.
     """
 
     def age_one_year(geoid: str, pop: pd.DataFrame, year: int) -> tuple[pd.DataFrame, str]:
@@ -215,7 +218,7 @@ def make_engine_ager(
             pop, year, year + 1,
             survival=survival, asfr=asfr_c, net_mig=net_mig,
             geoid=geoid, survival_geoid=survival_geoid, net_mig_geoid=geoid,
-            top_code_age=top_code_age,
+            top_code_age=top_code_age, international=international,
         )
         aged = out[out["year"] == year + 1][["sex", "age", "population"]].reset_index(drop=True)
         basis = net_mig.loc[net_mig["geoid"] == geoid, "year_basis"]

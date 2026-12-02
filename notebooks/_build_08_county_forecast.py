@@ -42,7 +42,10 @@ All produced by earlier Phase-3 notebooks:
 |-------------------------------------|---------------|
 | `data_interim/survival_rates.parquet`        | 06 |
 | `data_interim/asfr.parquet`                  | 05 |
-| `data_interim/net_migration_rates.parquet`   | 07 |
+| `data_interim/net_migration_rates.parquet` (domestic rates) | 07 |
+| `data_interim/migration_by_year.parquet`     | 07 |
+| `data_interim/international_migration_history.parquet` | 07 |
+| `data_interim/international_age_pattern.parquet` | 07 |
 | `data_interim/special_population.parquet`    | 04 |
 | `data_interim/county_agesex.parquet` (age × sex detail) | 03 |
 | `data_interim/population_reconciled.parquet` (control totals) | 01 |
@@ -51,39 +54,31 @@ All produced by earlier Phase-3 notebooks:
 
 Survival is NCHS NY State 2022 (rebanded to top-code 85), with the
 USALEEP-adjusted schedule for Washington. ASFR is the county-specific
-schedule scaled to launch-year births. Net migration is the average
-residual rate per county-sex-age across every year-pair in the Census
-single-year-of-age file (2020-21 through 2024-25 under Vintage 2025).
+schedule scaled to launch-year births.
 
-## Scenarios — historical-reference framework
+## Migration in two parts
 
-Scenarios are anchored to **each county's own observed migration
-experience over the last decade**, not to arbitrary multipliers. For
-every cohort county we look at all rolling 5-year windows of net
-migration (PEP `net_mig` / mid-year pop) starting at 2010, pick the
-best and worst windows, and translate them into engine inputs as
-follows:
+- **Domestic migration** is a rate per person by sex and age, measured
+  over the 20 years before the launch year with international migration
+  removed (Notebook 07). The engine applies it every year.
+- **International migration** is a number of people per year that we
+  state directly (§2b): a national level times the county's share of the
+  national total. The engine adds those people each year.
 
-- **baseline**: ASFR × 1.00; migration uses the engine's residual-
-  method rates as-is (which already average the most recent 4 year-
-  pairs, ≈ "current" experience).
-- **low**: ASFR × 0.85 (about 15% below current TFR); migration
-  shifted to match the county's **worst observed 5-year window**.
-- **high**: ASFR × 1.15; migration shifted to match the county's
-  **best observed 5-year window**.
+## Scenarios
 
-The migration shift is implemented additively. We compute the
-county's current 5-year-window average rate and the best/worst
-window averages, then apply a uniform delta `(target − current)` to
-every per-(age, sex) migration rate. This preserves the age × sex
-*shape* of migration (kids in, working-age out for Washington) and
-moves only the *level*. It also yields scenario bands grounded in
-real historical experience — no arbitrary multipliers — which
-matters when a county's net migration is small and signed.
+| | Fertility | Domestic migration | International migration (national level) |
+|---|---|---|---|
+| **baseline** | current | 20-year average | 321,000 a year for ten years, then back to the Census Bureau's 2023 projection over five years |
+| **low** | 15% lower | the county's worst five-year stretch of the 20 | none |
+| **high** | 15% higher | the county's best five-year stretch of the 20 | the Census Bureau's 2023 projection from the first year |
 
-See `docs/methodology.md` for the historical-reference framework and
-`popfc.models.migration.historical_reference_periods()` for the
-implementation.
+The domestic shift is additive: we add the difference between the
+stretch's average rate and the 20-year average rate to every age's rate.
+That moves the level of migration and leaves its age pattern alone. Each
+scenario stacks three unfavorable or three favorable assumptions for 25
+years, so low and high are outer bounds, not likely outcomes. §5c shows
+what each assumption does on its own.
 
 ## Output
 
@@ -98,6 +93,11 @@ implementation.
   labeled observed / controlled / estimated.
 - `data_interim/launch_component_coverage.parquet` — latest published
   year of each component of change, per county and source.
+- `data_interim/international_migration_assumptions.parquet` — net
+  international migration per county, year, and scenario, with the
+  national level and the county share behind each value.
+- `data_interim/county_forecasts_sensitivity.parquet` — county totals by
+  year with one assumption changed at a time (§5c).
 """),
     # ---------------------------------------------------------------
     code("""
@@ -107,6 +107,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from popfc.data.census_projections import load_national_nim_projection
 from popfc.data.cornell import load_cornell_pad
 from popfc.launch import (
     build_launch_population,
@@ -122,12 +123,18 @@ from popfc.models.cohort_component import (
     PROJECTION_COLUMNS,
     project_one_county,
 )
-from popfc.models.migration import historical_reference_periods
+from popfc.models.international import (
+    US_GEOID,
+    international_by_age,
+    international_from_national,
+    international_share,
+    national_nim_path,
+)
+from popfc.models.migration import migration_reference_windows
 from popfc.models.mortality import survival_rates_from_life_table
-from popfc.paths import DATA_INTERIM, FULL_FIPS
+from popfc.paths import DATA_INTERIM, FULL_FIPS, PROJECT_ROOT
 from popfc.special_pop import (
     add_special_population,
-    adjust_components_for_special_population,
     special_population_by_age,
     special_population_totals,
     subtract_special_population,
@@ -138,6 +145,8 @@ pd.set_option("display.max_columns", 40)
 
 END_YEAR = 2050
 TOP_CODE_AGE = 85
+FIG_DIR = PROJECT_ROOT / "notebooks" / "figures"
+FIG_DIR.mkdir(exist_ok=True)
 WASHINGTON = FULL_FIPS
 COHORT = {
     WASHINGTON: "Washington",
@@ -152,6 +161,17 @@ COHORT = {
 ASFR_LOW = 0.85
 ASFR_BASE = 1.00
 ASFR_HIGH = 1.15
+
+# Domestic migration scenarios: best and worst stretch of this many years.
+REFERENCE_SPAN = 5
+
+# International migration (national level, people per year).
+# 321,000: the Census Bureau's projection for July 2025 to June 2026,
+# published with Vintage 2025 (press release, January 27, 2026).
+INTL_NEAR_TERM_LEVEL = 321_000
+INTL_HOLD_YEARS = 10        # forecast years at the near-term level
+INTL_RETURN_YEARS = 5       # years to move from there to the long-run level
+INTL_SHARE_FIRST_YEAR = 2011  # county share = county sum / US sum, this year through the launch year
 """),
     # ---------------------------------------------------------------
     md("""
@@ -168,6 +188,13 @@ print(f"asfr rows: {len(asfr_all):,}; latest year: {asfr_all['year'].max()}")
 
 net_mig = pd.read_parquet(DATA_INTERIM / "net_migration_rates.parquet")
 print(f"net migration rows: {len(net_mig):,}")
+print(f"  basis: {net_mig['year_basis'].iloc[0]}; {net_mig['notes'].iloc[0].split(';')[0]}")
+migration_by_year = pd.read_parquet(DATA_INTERIM / "migration_by_year.parquet")
+intl_history = pd.read_parquet(DATA_INTERIM / "international_migration_history.parquet")
+intl_pattern = pd.read_parquet(DATA_INTERIM / "international_age_pattern.parquet")
+intl_history_by_age = international_by_age(
+    intl_history[intl_history["geoid"].isin(net_mig["geoid"].unique())], intl_pattern)
+print(f"international migration history: {intl_history['year'].min()}-{intl_history['year'].max()}")
 
 agesex = pd.read_parquet(DATA_INTERIM / "county_agesex.parquet")
 detail = agesex[(agesex["source"] == "census_sya") & (agesex["kind"] == "estimate")].copy()
@@ -200,6 +227,7 @@ ager = make_engine_ager(
     survival, asfr_all, net_mig,
     survival_geoid_for=lambda g: "36115" if g == WASHINGTON else "36000",
     top_code_age=TOP_CODE_AGE,
+    international=intl_history_by_age,
 )
 launch = build_launch_population(
     detail, pop_reconciled, launch_year=BASE_YEAR, ager=ager, top_code_age=TOP_CODE_AGE,
@@ -403,70 +431,161 @@ plt.show()
 """),
     # ---------------------------------------------------------------
     md("""
-## 2. Compute per-county historical reference periods
+## 2. Migration assumptions
 
-For each cohort county, find the best, worst, and current 5-year-window
-average net migration rates. These become the engine's `net_mig_delta`
-(additive shift relative to the residual-method rates) under the high,
-low, and baseline scenarios.
+### 2a. Domestic migration: the 20-year average and its best and worst stretches
+
+Notebook 07 measured domestic migration year by year over the 20-year
+window. The baseline uses the 20-year average. The low and high scenarios
+move the level to the county's worst and best five-year stretch inside
+those 20 years.
 """),
     code("""
-# Household basis: a change in the prison population is not migration, and
-# the rate's denominator excludes prisoners. 2020 is a three-month stub.
-component_history_hh = adjust_components_for_special_population(
-    component_history, special_totals, skip_years=(2020,))
-pop_household_totals = pop_reconciled.merge(
-    special_totals.rename(columns={"population": "_prison"}), on=["geoid", "year"], how="left")
-pop_household_totals["population"] = (
-    pop_household_totals["population"].astype(float) - pop_household_totals["_prison"].fillna(0.0))
-pop_household_totals = pop_household_totals.drop(columns="_prison")
+ref_periods = migration_reference_windows(
+    migration_by_year[migration_by_year["geoid"].isin(COHORT)], span=REFERENCE_SPAN)
+household_launch = base_all.groupby("geoid")["population"].sum().astype(float)
 
-ref_periods = historical_reference_periods(
-    component_history_hh, pop_household_totals,
-    window_years=5, start_year=2010,
-    geoids=list(COHORT.keys()),
-)
-wnm = (pd.concat({"published": component_history, "without_prison_change": component_history_hh})
-       .reset_index(level=0, names="basis"))
-wnm = wnm[(wnm["geoid"] == WASHINGTON) & (wnm["measure"] == "net_mig") & (wnm["year"] >= 2011)]
-print("Washington — net migration by year, published and with the change in the "
-      "state prison population removed:")
-print(wnm.pivot(index="basis", columns="year", values="value").astype(float)
-      .loc[["published", "without_prison_change"]].to_string(float_format=lambda x: f"{x:+,.0f}"))
-print()
-
-print("Per-county 5-year migration windows (PEP net_mig / mid-year pop):")
-ref_wide = (
-    ref_periods.pivot_table(
-        index=["geoid", "geography"],
-        columns="window_kind",
-        values=["year_start", "year_end", "avg_rate"],
-        aggfunc="first",
-    )
-)
-# Show as: geography | current rate | best rate (years) | worst rate (years)
 display_rows = []
-for (g, name), grp in ref_periods.groupby(["geoid", "geography"]):
-    row = {"geoid": g, "geography": name}
-    for kind in ("current", "best", "worst"):
-        r = grp[grp["window_kind"] == kind].iloc[0] if (grp["window_kind"] == kind).any() else None
-        if r is not None:
-            row[f"{kind}_rate_pct"] = 100 * float(r["avg_rate"])
-            row[f"{kind}_window"] = f"{int(r['year_start'])}-{int(r['year_end'])}"
+for geoid, name in COHORT.items():
+    grp = ref_periods[ref_periods["geoid"] == geoid].set_index("window_kind")
+    row = {"geoid": geoid, "county": name}
+    for kind in ("baseline", "worst", "best"):
+        r = grp.loc[kind]
+        row[f"{kind}_years"] = f"{int(r['year_start'])}-{int(r['year_end'])}"
+        row[f"{kind}_pct_per_yr"] = 100 * float(r["avg_rate"])
+        row[f"{kind}_people_per_yr"] = float(r["avg_rate"]) * household_launch[geoid]
     display_rows.append(row)
 ref_display = pd.DataFrame(display_rows)
-print(ref_display.to_string(index=False, float_format=lambda x: f'{x:+.3f}%'))
+print("Domestic migration: 20-year average and the worst and best five-year stretches")
+print(f"(people per year = rate x {BASE_YEAR} population without state prisoners)")
+print(ref_display.to_string(index=False, float_format=lambda x: f"{x:+,.2f}" if abs(x) < 5 else f"{x:+,.0f}"))
+"""),
+    md("""
+### 2b. International migration: a stated national level times the county's share
+
+**National level.** The baseline holds US net international migration at
+321,000 a year for ten years. That is the Census Bureau's own projection
+for July 2025 to June 2026, made after the 2025 policy changes. It then
+returns over five years to the Bureau's 2023 projection (about 0.9
+million a year), which predates those changes. Low is no net
+international migration. High is the 2023 projection from the first year.
+
+**County share.** Each county's sum of net international migration from
+2011 through the launch year, divided by the US sum. The table shows how
+much the choice of years matters.
+"""),
+    code("""
+long_run = (load_national_nim_projection().groupby("year")["net_international_migration"]
+            .sum().astype(float))
+FIRST_YEAR = BASE_YEAR + 1
+HOLD_THROUGH = BASE_YEAR + INTL_HOLD_YEARS
+RETURN_BY = HOLD_THROUGH + INTL_RETURN_YEARS
+INTL_SHARE_YEARS = (INTL_SHARE_FIRST_YEAR, BASE_YEAR)
+
+national_paths = {
+    "baseline": national_nim_path(FIRST_YEAR, END_YEAR, hold_level=INTL_NEAR_TERM_LEVEL,
+                                  hold_through=HOLD_THROUGH, long_run=long_run, return_by=RETURN_BY),
+    "low": national_nim_path(FIRST_YEAR, END_YEAR, hold_level=0.0, hold_through=END_YEAR, long_run=0.0),
+    "high": long_run.loc[FIRST_YEAR:END_YEAR].rename("national_nim"),
+}
+path_notes = {
+    "baseline": (f"US level {INTL_NEAR_TERM_LEVEL:,} (Census Bureau projection for the year ending July 1, "
+                 f"{FIRST_YEAR}) through {HOLD_THROUGH}; straight line to the Census 2023 projection by {RETURN_BY}"),
+    "low": "US level zero in every year",
+    "high": "US level from the Census 2023 National Population Projections, main series",
+}
+print("US net international migration assumed, selected years (thousands):")
+print((pd.DataFrame(national_paths).loc[[FIRST_YEAR, HOLD_THROUGH, HOLD_THROUGH + 2, RETURN_BY, END_YEAR]] / 1e3)
+      .round(0).astype(int).T.to_string())
+
+shares_all = international_share(intl_history, years=INTL_SHARE_YEARS)
+shares = shares_all[shares_all["geoid"].isin(COHORT)]
+parts = []
+for scen, path in national_paths.items():
+    part = international_from_national(shares, path).merge(
+        path.rename("national_nim").rename_axis("year").reset_index(), on="year")
+    part["scenario"] = scen
+    part["notes"] = path_notes[scen]
+    parts.append(part)
+intl_assumptions = pd.concat(parts, ignore_index=True).merge(
+    shares[["geoid", "share", "share_years"]], on="geoid")
+intl_assumptions["source"] = "popfc assumption: national level x county share"
+intl_assumptions["vintage"] = "census_pep components + census_natproj np2023"
+intl_assumptions = intl_assumptions[["geoid", "geography", "year", "scenario", "international_mig",
+                                     "national_nim", "share", "share_years", "source", "vintage", "notes"]]
+intl_by_age = {scen: international_by_age(intl_assumptions[intl_assumptions["scenario"] == scen], intl_pattern)
+               for scen in national_paths}
+
+hist_c = intl_history[intl_history["geoid"].isin(COHORT)]
+def hist_mean(y0: int, y1: int) -> pd.Series:
+    return hist_c[hist_c["year"].between(y0, y1)].groupby("geoid")["international_mig"].mean()
+base_a = intl_assumptions[intl_assumptions["scenario"] == "baseline"].pivot(
+    index="geoid", columns="year", values="international_mig")
+high_a = intl_assumptions[intl_assumptions["scenario"] == "high"].pivot(
+    index="geoid", columns="year", values="international_mig")
+tab = pd.DataFrame({
+    "county": pd.Series(COHORT),
+    "history_2011_2019": hist_mean(2011, 2019),
+    f"history_2021_{BASE_YEAR}": hist_mean(2021, BASE_YEAR),
+    f"history_{BASE_YEAR}": hist_mean(BASE_YEAR, BASE_YEAR),
+    f"baseline_{FIRST_YEAR}_{HOLD_THROUGH}": base_a[FIRST_YEAR],
+    f"baseline_{END_YEAR}": base_a[END_YEAR],
+    f"high_{FIRST_YEAR}": high_a[FIRST_YEAR],
+}).loc[list(COHORT)]
+print()
+print("Net international migration per year, history and assumption (low is zero):")
+print(tab.to_string(float_format=lambda x: f"{x:,.0f}"))
+
+alt_rows = {"county": pd.Series(COHORT)}
+for label, yrs in ((f"{INTL_SHARE_YEARS[0]}-{INTL_SHARE_YEARS[1]} (used)", INTL_SHARE_YEARS),
+                   ("2011-2019", (2011, 2019)), (f"2021-{BASE_YEAR}", (2021, BASE_YEAR)),
+                   (f"{BASE_YEAR} only", (BASE_YEAR, BASE_YEAR))):
+    s = international_share(intl_history, years=yrs).set_index("geoid")["share"]
+    alt_rows[label] = s.reindex(list(COHORT)) * INTL_NEAR_TERM_LEVEL
+print()
+print(f"People per year at the {INTL_NEAR_TERM_LEVEL:,} national level, by the years that set the county share:")
+print(pd.DataFrame(alt_rows).to_string(float_format=lambda x: f"{x:,.0f}"))
+"""),
+    code("""
+# Diagnostic: history joined to the assumption, US and every cohort county.
+scen_colors = {"baseline": "C0", "low": "C3", "high": "C2"}
+fig, axes = plt.subplots(2, 4, figsize=(18, 7))
+axes = axes.flatten()
+panels = [(US_GEOID, "United States (thousands)", 1e3)] + [
+    (g, f"{n} County (people)", 1.0) for g, n in COHORT.items()]
+for ax, (gid, title, scale) in zip(axes, panels):
+    h = intl_history[intl_history["geoid"] == gid].sort_values("year")
+    ax.bar(h["year"], h["international_mig"] / scale, color="grey", width=0.8, label="history (Census Bureau)")
+    for scen in ("low", "baseline", "high"):
+        if gid == US_GEOID:
+            y = national_paths[scen] / scale
+            ax.plot(y.index, y.values, color=scen_colors[scen], linewidth=1.8, label=f"assumed: {scen}")
+        else:
+            a = intl_assumptions[(intl_assumptions["geoid"] == gid) & (intl_assumptions["scenario"] == scen)]
+            ax.plot(a["year"], a["international_mig"] / scale, color=scen_colors[scen], linewidth=1.8)
+    ax.axvline(BASE_YEAR + 0.5, color="black", linewidth=0.6, alpha=0.4)
+    ax.axhline(0, color="black", linewidth=0.6)
+    ax.set_title(title, fontsize=10)
+    ax.grid(True, alpha=0.3)
+handles, labels = axes[0].get_legend_handles_labels()
+axes[-1].axis("off")
+axes[-1].legend(handles, labels, loc="center", fontsize=10, frameon=False)
+fig.suptitle("Net international migration per year — history and the three assumed paths", y=1.0)
+fig.tight_layout()
+fig.savefig(FIG_DIR / "forecast_international_assumption.png", dpi=150, bbox_inches="tight")
+plt.show()
+
+assert (intl_assumptions.loc[intl_assumptions["scenario"] == "low", "international_mig"] == 0).all()
+chk = intl_assumptions.pivot_table(index=["geoid", "year"], columns="scenario", values="international_mig")
+assert (chk["baseline"] <= chk["high"] + 1e-9).all() and (chk["low"] <= chk["baseline"] + 1e-9).all()
 """),
     # ---------------------------------------------------------------
     md("""
 ## 3. Run the engine for each cohort county × each scenario
 
-Migration `net_mig_delta` is computed per-county per-scenario as
-`(target_rate − current_rate)`, where `current_rate` is the most-
-recent 5-year window's average net migration rate and `target_rate`
-is the high/low scenario's reference window's average. This shifts
-every per-(age, sex) migration rate uniformly by the same amount,
-preserving shape and changing level.
+Each scenario combines a fertility multiplier, a shift in the domestic
+migration rate (`net_mig_delta`, the stretch's average rate minus the
+20-year average rate), and one of the three international paths.
 """),
     code("""
 ASFR_YEAR = int(asfr_all.loc[asfr_all["year"] <= BASE_YEAR, "year"].max())
@@ -492,13 +611,13 @@ for geoid, name in COHORT.items():
         print(f"WARN: no ASFR for {geoid} ({name})")
         continue
 
-    cur_rate  = _rate_for(ref_periods, geoid, "current")
+    cur_rate  = _rate_for(ref_periods, geoid, "baseline")
     best_rate = _rate_for(ref_periods, geoid, "best")
     worst_rate = _rate_for(ref_periods, geoid, "worst")
-    # Deltas are scenario_target − current. Baseline = 0 by construction.
+    # Deltas are the stretch's rate minus the 20-year rate. Baseline = 0 by construction.
     scenarios = {
         "baseline": {"asfr_multiplier": ASFR_BASE, "net_mig_delta": 0.0,
-                     "_ref": "current"},
+                     "_ref": "baseline"},
         "low":      {"asfr_multiplier": ASFR_LOW,  "net_mig_delta": worst_rate - cur_rate,
                      "_ref": "worst"},
         "high":     {"asfr_multiplier": ASFR_HIGH, "net_mig_delta": best_rate - cur_rate,
@@ -513,15 +632,20 @@ for geoid, name in COHORT.items():
             survival_geoid=("36115" if geoid == WASHINGTON else "36000"),
             net_mig_geoid=geoid,
             top_code_age=TOP_CODE_AGE,
+            international=intl_by_age[scenario_name],
             scenario=scenario_name,
             **knobs,
         )
         results.append(out)
+        intl_s = intl_assumptions[(intl_assumptions["geoid"] == geoid)
+                                  & (intl_assumptions["scenario"] == scenario_name)]
         scenario_inputs.append({
             "geoid": geoid, "geography": name, "scenario": scenario_name,
-            "ref_kind": ref_kind,
+            "domestic_stretch": ref_kind,
             "asfr_multiplier": knobs["asfr_multiplier"],
             "net_mig_delta": knobs["net_mig_delta"],
+            "international_per_yr_first_10": float(
+                intl_s.loc[intl_s["year"] <= HOLD_THROUGH, "international_mig"].mean()),
         })
 
 forecasts_household = pd.concat(results, ignore_index=True)
@@ -558,10 +682,9 @@ print(pivot.round(0).astype(int).to_string())
 pad = load_cornell_pad()["totals"]
 pad_wash = pad[pad["geoid"] == WASHINGTON]
 
-# Historical context — ~10 years of reconciled history before the base year
-# so the forecast curves are read against the recent trajectory, not in
-# isolation. HIST_START_YEAR controls how much pre-forecast history to show.
-HIST_START_YEAR = 2015
+# History from the start of the migration window, joined to the forecast,
+# so the forecast is read against the years its migration rates come from.
+HIST_START_YEAR = 2005   # the first year of the migration window
 SPECULATIVE_AFTER = 2035
 historical = pd.read_parquet(DATA_INTERIM / "population_reconciled.parquet")
 wash_hist = historical[(historical["geoid"] == WASHINGTON)
@@ -595,6 +718,7 @@ ax.set_title(f"Washington County — history ({HIST_START_YEAR}+) and forecast t
 ax.grid(True, alpha=0.3)
 ax.legend()
 fig.tight_layout()
+fig.savefig(FIG_DIR / "forecast_washington.png", dpi=150, bbox_inches="tight")
 plt.show()
 """),
     # ---------------------------------------------------------------
@@ -634,6 +758,48 @@ for ax in axes[::3]:
     ax.set_ylabel("population")
 fig.suptitle(f"Cohort county forecasts — {BASE_YEAR} base, low / baseline / high scenarios", y=1.00)
 fig.tight_layout()
+fig.savefig(FIG_DIR / "forecast_cohort_counties.png", dpi=150, bbox_inches="tight")
+plt.show()
+"""),
+    md("""
+### 4c. The same six counties, indexed to the launch year
+
+Each county's population divided by its launch-year population, times
+100. All six panels share one vertical scale, so this is the chart for
+comparing counties: how far each has moved since 2005 and how far each
+scenario takes it by 2050.
+"""),
+    code("""
+base_pop = totals[(totals["scenario"] == "baseline") & (totals["year"] == BASE_YEAR)].set_index("geoid")["population"].astype(float)
+
+fig, axes = plt.subplots(2, 3, figsize=(15, 8), sharex=True, sharey=True)
+axes = axes.flatten()
+for ax, (geoid, name) in zip(axes, COHORT.items()):
+    hist_sub = hist_cohort[hist_cohort["geoid"] == geoid].sort_values("year")
+    ax.plot(hist_sub["year"], 100 * hist_sub["population"].astype(float) / base_pop[geoid],
+            color="black", linewidth=1.4, label="historical")
+    sub = totals[totals["geoid"] == geoid]
+    for scen in ["low", "baseline", "high"]:
+        s = sub[sub["scenario"] == scen].sort_values("year")
+        idx = 100 * s["population"].astype(float) / base_pop[geoid]
+        ax.plot(s["year"], idx, color=colors[scen], linewidth=1.4, label=scen)
+        ax.annotate(f"{idx.iloc[-1]:.0f}", (END_YEAR, idx.iloc[-1]), xytext=(4, 0),
+                    textcoords="offset points", fontsize=8, color=colors[scen], va="center",
+                    annotation_clip=False)
+    ax.axhline(100, color="black", linewidth=0.6, alpha=0.5)
+    ax.axvline(BASE_YEAR, color="black", linewidth=0.6, alpha=0.4)
+    ax.axvspan(SPECULATIVE_AFTER, 2050, color="grey", alpha=0.06, zorder=0)
+    ax.axvline(SPECULATIVE_AFTER, color="grey", linestyle=":", linewidth=0.7, alpha=0.6)
+    ax.set_title(f"{name} ({geoid})", fontsize=10)
+    ax.grid(True, alpha=0.3)
+axes[0].legend(loc="lower left", fontsize=8)
+for ax in axes[-3:]:
+    ax.set_xlabel("year")
+for ax in axes[::3]:
+    ax.set_ylabel(f"population index ({BASE_YEAR} = 100)")
+fig.suptitle(f"Cohort county forecasts indexed to {BASE_YEAR} = 100 — low / baseline / high scenarios", y=1.00)
+fig.tight_layout()
+fig.savefig(FIG_DIR / "forecast_cohort_counties_indexed.png", dpi=150, bbox_inches="tight")
 plt.show()
 """),
     # ---------------------------------------------------------------
@@ -696,151 +862,103 @@ plt.show()
 """),
     # ---------------------------------------------------------------
     md("""
-### 5c. Component scenarios — domestic vs international knobs (Batch 4b)
+### 5c. What each assumption does on its own
 
-The historical-reference framework above moves migration in *aggregate*
-between observed extremes. Batch 4b adds a per-component decomposition
-so we can run policy-style scenarios that vary domestic and
-international migration **independently**:
-
-- **comp_low_int** — international migration cut to 50% of historical;
-  domestic unchanged. Models a tighter-immigration scenario.
-- **comp_low_dom** — domestic migration cut to 50% of historical;
-  international unchanged. Models a "domestic out-migration slows"
-  scenario, e.g., if remote-work-driven outflows reverse.
-- **comp_baseline** — both multipliers = 1.0. Should match the
-  regular baseline exactly (sanity check for the engine).
-
-The decomposition is loaded from `net_migration_components.parquet`
-(produced by notebook 07 §7). Counties flagged ``p_dom_unstable``
-respond disproportionately to multiplicative knobs — read those
-results with a grain of salt.
+The low and high scenarios change three things at once. Here we start
+from the baseline and change one thing at a time. The first two rows
+show the forecast the previous method would give: migration measured
+over five years, and over 20 years, with international migration left
+inside the rate.
 """),
     code("""
-net_mig_comp = pd.read_parquet(DATA_INTERIM / "net_migration_components.parquet")
-print(f"net_mig_components rows: {len(net_mig_comp):,}, "
-      f"counties: {net_mig_comp['geoid'].nunique()}")
+rates_alt = pd.read_parquet(DATA_INTERIM / "net_migration_rates_alternatives.parquet")
+held_path = national_nim_path(FIRST_YEAR, END_YEAR, hold_level=INTL_NEAR_TERM_LEVEL,
+                              hold_through=END_YEAR, long_run=0.0)
+intl_held = international_by_age(international_from_national(shares, held_path), intl_pattern)
 
-comp_results: list[pd.DataFrame] = []
-comp_scenarios = {
-    "comp_baseline": dict(net_mig_dom_multiplier=1.0, net_mig_int_multiplier=1.0),
-    "comp_low_int":  dict(net_mig_dom_multiplier=1.0, net_mig_int_multiplier=0.5),
-    "comp_low_dom":  dict(net_mig_dom_multiplier=0.5, net_mig_int_multiplier=1.0),
-}
+def run_variant(geoid: str, name: str, rates: pd.DataFrame, international: pd.DataFrame | None,
+                **knobs) -> pd.Series:
+    asfr_c = asfr_all[(asfr_all["geoid"] == geoid) & (asfr_all["year"] == ASFR_YEAR)][["age", "asfr_per_1000"]]
+    out = project_one_county(
+        base_all[base_all["geoid"] == geoid], BASE_YEAR, END_YEAR,
+        survival=survival, asfr=asfr_c, net_mig=rates,
+        geoid=geoid, geography=name,
+        survival_geoid=("36115" if geoid == WASHINGTON else "36000"),
+        net_mig_geoid=geoid, top_code_age=TOP_CODE_AGE,
+        international=international, **knobs,
+    )
+    return add_special_population(out, special_launch).groupby("year")["population"].sum().astype(float)
+
+BASELINE_LABEL = "baseline"
+sens_rows = []
 for geoid, name in COHORT.items():
-    base = base_all[base_all["geoid"] == geoid].copy()
-    if base.empty: continue
-    asfr_c = asfr_all[(asfr_all["geoid"] == geoid) & (asfr_all["year"] == ASFR_YEAR)
-                     ][["age", "asfr_per_1000"]].copy()
-    if asfr_c.empty: continue
+    base_rate = _rate_for(ref_periods, geoid, "baseline")
+    variants = {
+        "previous method: 5-year window, international left in": (
+            rates_alt[rates_alt["variant"] == "previous_window_total"], None, {}),
+        "20-year window, international left in": (
+            rates_alt[rates_alt["variant"] == "window_total"], None, {}),
+        BASELINE_LABEL: (net_mig, intl_by_age["baseline"], {}),
+        "international: none": (net_mig, intl_by_age["low"], {}),
+        f"international: {INTL_NEAR_TERM_LEVEL:,} US level to {END_YEAR}": (net_mig, intl_held, {}),
+        f"international: Census 2023 projection from {FIRST_YEAR}": (net_mig, intl_by_age["high"], {}),
+        "domestic: worst five years": (
+            net_mig, intl_by_age["baseline"],
+            {"net_mig_delta": _rate_for(ref_periods, geoid, "worst") - base_rate}),
+        "domestic: best five years": (
+            net_mig, intl_by_age["baseline"],
+            {"net_mig_delta": _rate_for(ref_periods, geoid, "best") - base_rate}),
+        "fertility: 15% lower": (net_mig, intl_by_age["baseline"], {"asfr_multiplier": ASFR_LOW}),
+        "fertility: 15% higher": (net_mig, intl_by_age["baseline"], {"asfr_multiplier": ASFR_HIGH}),
+    }
+    for label, (rates, intl, knobs) in variants.items():
+        series = run_variant(geoid, name, rates, intl, **knobs)
+        sens_rows.append(pd.DataFrame({"geoid": geoid, "geography": name, "year": series.index,
+                                       "variant": label, "population": series.values}))
+sensitivity = pd.concat(sens_rows, ignore_index=True)
+variant_order = list(variants)
 
-    for scenario_name, knobs in comp_scenarios.items():
-        out = project_one_county(
-            base, BASE_YEAR, END_YEAR,
-            survival=survival, asfr=asfr_c, net_mig=net_mig,
-            net_mig_components=net_mig_comp,
-            geoid=geoid, geography=name,
-            survival_geoid=("36115" if geoid == WASHINGTON else "36000"),
-            net_mig_geoid=geoid,
-            top_code_age=TOP_CODE_AGE,
-            asfr_multiplier=ASFR_BASE,
-            scenario=scenario_name,
-            **knobs,
-        )
-        comp_results.append(out)
-
-comp_forecasts = add_special_population(
-    pd.concat(comp_results, ignore_index=True), special_launch)[PROJECTION_COLUMNS]
-print(f"comp_forecasts rows: {len(comp_forecasts):,}")
-
-# Sanity: comp_baseline should match regular baseline at every (year, sex, age).
-cb = comp_forecasts[comp_forecasts["scenario"] == "comp_baseline"]
-b = forecasts[forecasts["scenario"] == "baseline"]
-m_check = b.merge(cb, on=["geoid", "year", "sex", "age"], suffixes=("_b", "_cb"))
-m_check["abs_diff"] = (m_check["population_b"].astype(float) -
-                       m_check["population_cb"].astype(float)).abs()
-print(f"Max |baseline − comp_baseline| across all cells: "
-      f"{m_check['abs_diff'].max():.6e}")
-"""),
-    code("""
-# 2050 totals per cohort county × component scenario.
-comp_totals = (
-    comp_forecasts.groupby(["geoid", "geography", "year", "scenario"])["population"]
-    .sum()
-    .reset_index()
-)
-y2050_comp = comp_totals[comp_totals["year"] == END_YEAR]
-y_base_comp = comp_totals[comp_totals["year"] == BASE_YEAR]
-
-joined_comp = y2050_comp.merge(
-    y_base_comp.rename(columns={"population": "pop_base"})[
-        ["geoid", "scenario", "pop_base"]
-    ],
-    on=["geoid", "scenario"], how="left",
-)
-joined_comp["pct_change"] = 100.0 * (joined_comp["population"] / joined_comp["pop_base"] - 1.0)
-
-piv_comp = joined_comp.pivot_table(
-    index="geography", columns="scenario", values="population"
-).round(0).astype(int)
-print(f"{END_YEAR} population by component scenario:")
-print(piv_comp.to_string())
+sens_end = sensitivity[sensitivity["year"] == END_YEAR].pivot(
+    index="variant", columns="geography", values="population").loc[variant_order, list(COHORT.values())]
+print(f"{END_YEAR} population with one assumption changed at a time:")
+print(sens_end.round(0).astype(int).to_string())
 print()
-piv_comp_pct = joined_comp.pivot_table(
-    index="geography", columns="scenario", values="pct_change"
-).round(1)
-print(f"% change {BASE_YEAR}→{END_YEAR}:")
-print(piv_comp_pct.to_string())
+print(f"Difference from the baseline in {END_YEAR}:")
+print((sens_end - sens_end.loc[BASELINE_LABEL]).round(0).astype(int).to_string())
+
+main_base = totals[totals["scenario"] == "baseline"].set_index(["geoid", "year"])["population"].astype(float)
+sens_base = sensitivity[sensitivity["variant"] == BASELINE_LABEL].set_index(["geoid", "year"])["population"]
+assert np.allclose(sens_base, main_base.reindex(sens_base.index)), "sensitivity baseline differs from the forecast"
 """),
     code("""
-# Bar chart: 2050 delta from comp_baseline for each cohort county,
-# splitting by which scenario is being varied.
-delta_rows = []
-for geog, grp in joined_comp.groupby("geography"):
-    base_pop = grp[grp["scenario"] == "comp_baseline"]["population"].iloc[0]
-    for s in ("comp_low_int", "comp_low_dom"):
-        row = grp[grp["scenario"] == s]
-        if row.empty: continue
-        delta_rows.append({
-            "geography": geog, "scenario": s,
-            "delta_persons": float(row["population"].iloc[0]) - float(base_pop),
-        })
-delta_df = pd.DataFrame(delta_rows)
-
-fig, ax = plt.subplots(figsize=(10, 4.5))
-geogs = sorted(delta_df["geography"].unique())
-x = np.arange(len(geogs))
-width = 0.38
-for i, s in enumerate(("comp_low_int", "comp_low_dom")):
-    vals = [
-        float(delta_df[(delta_df["geography"] == g) & (delta_df["scenario"] == s)]["delta_persons"].iloc[0])
-        if ((delta_df["geography"] == g) & (delta_df["scenario"] == s)).any() else 0.0
-        for g in geogs
-    ]
-    ax.bar(x + (i - 0.5) * width, vals, width=width,
-           color="C3" if "int" in s else "C0",
-           alpha=0.85, label=s, edgecolor="black", linewidth=0.4)
-ax.axhline(0, color="black", linewidth=0.6)
-ax.set_xticks(x)
-ax.set_xticklabels(geogs, rotation=15, ha="right")
-ax.set_ylabel(f"Δ {END_YEAR} population vs comp_baseline (persons)")
-ax.set_title(f"Component scenario impact on {END_YEAR} population — cohort counties")
-ax.grid(True, alpha=0.3, axis="y")
-ax.legend()
+w_end = sens_end["Washington"]
+diff = (w_end - w_end.loc[BASELINE_LABEL]).drop(BASELINE_LABEL)[::-1]
+fig, ax = plt.subplots(figsize=(10, 4.6))
+bar_colors = ["grey" if ("left in" in k) else ("C3" if v < 0 else "C2") for k, v in diff.items()]
+ax.barh(range(len(diff)), diff.values, color=bar_colors, height=0.65)
+for i, (k, v) in enumerate(diff.items()):
+    ax.text(v + (60 if v >= 0 else -60), i, f"{v:+,.0f}", va="center",
+            ha="left" if v >= 0 else "right", fontsize=9)
+ax.set_yticks(range(len(diff)))
+ax.set_yticklabels(diff.index)
+ax.axvline(0, color="black", linewidth=0.8)
+pad = 0.18 * (diff.max() - diff.min())
+ax.set_xlim(diff.min() - pad, diff.max() + pad)
+ax.set_xlabel(f"people, difference from the baseline in {END_YEAR}")
+ax.set_title(f"Washington County — {END_YEAR} population with one assumption changed "
+             f"(baseline {w_end.loc[BASELINE_LABEL]:,.0f})")
+ax.grid(True, alpha=0.3, axis="x")
 fig.tight_layout()
+fig.savefig(FIG_DIR / "forecast_washington_sensitivity.png", dpi=150, bbox_inches="tight")
 plt.show()
 """),
     md("""
-**Reading the chart.** Each county shows two bars: red is the 2050
-population change vs comp_baseline if international migration is cut
-in half; blue is the change if domestic migration is cut in half.
-
-For Washington (p_dom = +1.60, meaning the domestic component is net
-out and the international component is net in), the two bars should
-move in **opposite directions**: less international = smaller pop;
-less domestic out-migration = larger pop. For counties with positive
-domestic AND positive international (e.g., Saratoga, where both
-components add to growth), both bars should be negative.
+**Reading the chart.** Grey bars are the previous method, not
+assumptions we vary. For Washington County the choice of migration
+window and the level of domestic migration move the 2050 population by
+thousands. The international assumption moves it by hundreds, because
+the county's international migration is small. In counties with more
+international migration (Rensselaer, Saratoga) it matters more.
 """),
     # ---------------------------------------------------------------
     md("""
@@ -875,13 +993,14 @@ plt.show()
     md("""
 ## 7. Components of the Washington decline — natural change vs migration
 
-Decompose the projected population change into Births, Deaths, and Net
-Migration per forecast year. We compute Births directly from the
-ASFR × female-pop formula the engine uses, Net Migration directly from
-the migration rates × source-age pop, and back out Deaths as the
-residual that makes the demographic identity close:
+Decompose the projected population change into births, deaths, and net
+migration per forecast year. Each row is the year ending July 1. We
+compute births from the ASFR × female-population formula the engine
+uses, domestic migration from the migration rates × the population at
+the start of the year, international migration from the assumption, and
+back out deaths as the residual that makes the identity close:
 
-> **ΔPop(t→t+1) = Births − Deaths + NetMig** → **Deaths = Births + NetMig − ΔPop**
+> **ΔPop = Births − Deaths + NetMig** → **Deaths = Births + NetMig − ΔPop**
 
 This means our three components sum exactly to ΔPop by construction.
 We aren't separately tracking deaths in the engine output — the
@@ -900,7 +1019,9 @@ def decompose_county_scenario(geoid: str, scenario: str = "baseline") -> pd.Data
     totals_by_year = forecasts[
         (forecasts["geoid"] == geoid) & (forecasts["scenario"] == scenario)
     ].groupby("year")["population"].sum()
-    delta = totals_by_year.diff()
+    intl_c = intl_assumptions[
+        (intl_assumptions["geoid"] == geoid) & (intl_assumptions["scenario"] == scenario)
+    ].set_index("year")["international_mig"].astype(float)
 
     asfr_c = asfr_all[
         (asfr_all["geoid"] == geoid) & (asfr_all["year"] == ASFR_YEAR)
@@ -916,7 +1037,8 @@ def decompose_county_scenario(geoid: str, scenario: str = "baseline") -> pd.Data
 
     rows = []
     years = sorted(sub["year"].unique())
-    for t in years:
+    # Flows during t -> t+1 come from the population at t and are labeled t+1.
+    for t in years[:-1]:
         gsub = sub[sub["year"] == t]
         # Births: ASFR(age) × Female_Pop(age, t) / 1000, for reproductive ages.
         f_pop = gsub[(gsub["sex"] == "F") & (gsub["age"].between(REPRO_AGE_MIN, REPRO_AGE_MAX))]
@@ -938,11 +1060,14 @@ def decompose_county_scenario(geoid: str, scenario: str = "baseline") -> pd.Data
         open_merged = open_pop_by_sex.merge(boundary, on="sex", how="left")
         m_open = float((open_merged["source_pop"] * open_merged["m_rate_boundary"].astype(float).fillna(0)).sum())
 
-        net_migration = m_closed + m_open
-        rows.append({"year": t, "total_pop": float(totals_by_year[t]),
-                     "births": births, "net_mig": net_migration})
+        domestic = m_closed + m_open
+        international = float(intl_c.get(t + 1, 0.0))
+        rows.append({"year": t + 1, "total_pop": float(totals_by_year[t + 1]),
+                     "delta": float(totals_by_year[t + 1] - totals_by_year[t]),
+                     "births": births, "domestic_mig": domestic,
+                     "international_mig": international,
+                     "net_mig": domestic + international})
     df = pd.DataFrame(rows).set_index("year")
-    df["delta"] = df["total_pop"].diff()
     # Demographic identity: ΔPop = B - D + M  →  D = B + M - ΔPop
     df["deaths"] = df["births"] + df["net_mig"] - df["delta"]
     df["natural_change"] = df["births"] - df["deaths"]
@@ -950,11 +1075,13 @@ def decompose_county_scenario(geoid: str, scenario: str = "baseline") -> pd.Data
 
 decomp = decompose_county_scenario(WASHINGTON, "baseline")
 print("Washington baseline — decomposition (rounded to whole persons):")
-print(decomp[["total_pop", "delta", "births", "deaths", "net_mig", "natural_change"]]
+print(decomp[["total_pop", "delta", "births", "deaths", "natural_change", "domestic_mig",
+              "international_mig", "net_mig"]]
       .head(15).round(0).astype("Int64").to_string())
 print()
 total_period = decomp.dropna().agg({
-    "births": "sum", "deaths": "sum", "net_mig": "sum", "delta": "sum"
+    "births": "sum", "deaths": "sum", "domestic_mig": "sum", "international_mig": "sum",
+    "net_mig": "sum", "delta": "sum"
 })
 print(f"Cumulative {BASE_YEAR+1}→{END_YEAR}:")
 print(total_period.round(0).astype("Int64").to_string())
@@ -969,14 +1096,14 @@ fig, ax = plt.subplots(figsize=(12, 5))
 years = plot_decomp["year"].astype(int).to_numpy()
 births = plot_decomp["births"].astype(float).to_numpy()
 deaths = plot_decomp["deaths"].astype(float).to_numpy()
-net_mig = plot_decomp["net_mig"].astype(float).to_numpy()
+net_mig_bars = plot_decomp["net_mig"].astype(float).to_numpy()
 delta = plot_decomp["delta"].astype(float).to_numpy()
 
 ax.bar(years, births, color="C2", alpha=0.85, label="Births (+)", edgecolor="black", linewidth=0.3)
 ax.bar(years, -deaths, color="C3", alpha=0.85, label="Deaths (−)", edgecolor="black", linewidth=0.3)
 # Plot NM stacked on top of (Births - Deaths) so the net is visible.
 nat_chg = births - deaths
-ax.bar(years, net_mig, bottom=nat_chg, color="C0", alpha=0.85,
+ax.bar(years, net_mig_bars, bottom=nat_chg, color="C0", alpha=0.85,
        label="Net migration (+/−)", edgecolor="black", linewidth=0.3)
 ax.plot(years, delta, color="black", linewidth=1.6, marker="o", markersize=3.5,
         label="ΔPop (annual)", zorder=5)
@@ -1026,6 +1153,8 @@ if final['cum_delta'] < 0:
     print(f"Of the {int(round(-final['cum_delta'])):,}-person decline:")
     print(f"  natural change (B − D) contributes: {int(round(nat)):>+8,d}")
     print(f"  net migration contributes:           {int(round(mig)):>+8,d}")
+    print(f"    domestic:      {int(round(plot_decomp['domestic_mig'].sum())):>+8,d}")
+    print(f"    international: {int(round(plot_decomp['international_mig'].sum())):>+8,d}")
 """),
     md("""
 **Reading the decomposition.** The annual stacked bars show the
@@ -1082,6 +1211,19 @@ def qa(forecasts: pd.DataFrame) -> None:
     expected = special_launch.groupby("geoid")["population"].sum().reindex(
         prison.index.get_level_values("geoid")).fillna(0.0).to_numpy()
     assert np.allclose(prison.to_numpy(), expected), "prison population is not constant"
+    # Low, baseline, and high are ordered in every county and forecast year.
+    by_scen = (forecasts[forecasts["year"] > BASE_YEAR]
+               .groupby(["geoid", "year", "scenario"])["population"].sum().astype(float).unstack("scenario"))
+    assert (by_scen["low"] < by_scen["baseline"]).all() and (by_scen["baseline"] < by_scen["high"]).all()
+    # The engine added exactly the assumed international migrants: the baseline
+    # run minus a run with none equals their sum in the first forecast year.
+    first = sensitivity[sensitivity["year"] == BASE_YEAR + 1].pivot(
+        index="geoid", columns="variant", values="population")
+    added = first[BASELINE_LABEL] - first["international: none"]
+    assumed = (intl_assumptions[(intl_assumptions["scenario"] == "baseline")
+                                & (intl_assumptions["year"] == BASE_YEAR + 1)]
+               .set_index("geoid")["international_mig"])
+    assert np.allclose(added, assumed.reindex(added.index), atol=1e-6), "international migrants not added in full"
     print("OK — all QA checks pass.")
 
 qa(forecasts)
@@ -1102,26 +1244,27 @@ for name, frame in (("launch_population", launch), ("launch_summary", summary),
     frame.to_parquet(path, index=False)
     print(f"wrote {path}  ({len(frame):,} rows)")
 
-# Component-scenario forecasts (Batch 4b) saved separately — these aren't
-# the production headline forecast; they exist so notebook 10 (or future
-# analyses) can compare the historical-reference framework with the
-# component-knob framework.
-out_path_c = DATA_INTERIM / "county_forecasts_components.parquet"
-comp_forecasts.to_parquet(out_path_c, index=False)
-print(f"wrote {out_path_c}  ({len(comp_forecasts):,} rows)")
+for name, frame in (("international_migration_assumptions", intl_assumptions),
+                    ("county_forecasts_sensitivity", sensitivity)):
+    path = DATA_INTERIM / f"{name}.parquet"
+    frame.to_parquet(path, index=False)
+    print(f"wrote {path}  ({len(frame):,} rows)")
 """),
     # ---------------------------------------------------------------
     md("""
 ## Notes and caveats
 
-- **Net migration rates** are averaged across every year-pair in the
-  Census single-year-of-age file (2020-21 through 2024-25 under Vintage
-  2025), most of which include pandemic-era disruptions. The baseline
-  projection therefore has a built-in "recent trends continue"
-  assumption. Those years were better for Washington than the 2010s
-  once the prison drawdown is set aside, so the baseline is more
-  favorable than a 2010s-based one would be; the low scenario uses the
-  worst five-year window since 2010.
+- **Domestic migration** is the 20-year average (Notebook 07). The
+  back-test (Notebook 14) found 15- and 20-year windows more accurate
+  than five years at a 10-year horizon, but the differences between
+  windows are modest and the test cannot separate 15 from 20.
+- **International migration** is an assumption, not a measurement. No
+  period in the data resembles current policy, so the back-test cannot
+  check it. The national level, the ten-year hold, and the return to
+  the 2023 projection are all choices; §5c shows what they are worth.
+- **County international figures** are the Census Bureau's allocation
+  of a national estimate, and the county share depends on the years
+  used (§2b).
 - **State prisoners** are set aside before migration is measured and
   before the engine runs, and added back at their launch-year level
   (§1a). The fertility schedule was scaled on all women, which matters
@@ -1142,9 +1285,9 @@ print(f"wrote {out_path_c}  ({len(comp_forecasts):,} rows)")
 - **Phase 4** — town forecasts for Washington County's 17 MCDs.
   Approach: simpler statistical models (ARIMA/ETS) on town totals,
   constrained to sum to the county forecast.
-- **Refinement / sensitivity**: vary the migration smoothing window
-  (e.g., use longer history for Washington via CDC bridged) and check
-  how much the 2050 endpoint moves.
+- **County 2026 international migration** arrives with Vintage 2026
+  (spring 2027) and is the first full year under the 2025 policies;
+  revisit the near-term level then.
 """),
 ]
 

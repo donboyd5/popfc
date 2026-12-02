@@ -111,7 +111,9 @@ LAUNCH_YEAR = 2025   # year of the Vintage 2025 total we foot to
 - Age × sex detail: Vintage 2024 only.
 - Net migration rates: rebuilt here from the Vintage 2024 detail (four
   year-pairs, 2020-21 through 2023-24), not the production rates, which
-  now include the 2024-25 pair.
+  since 2026-12-02 are domestic rates pooled over 20 year-pairs
+  (Notebook 07). This audit tests the launch fill-in, not the
+  migration method.
 - Survival: the production schedule (NY 2022; USALEEP-adjusted for
   Washington). It does not depend on the population vintage.
 - Fertility: the production ASFR schedule for 2024. **Small leak:** we

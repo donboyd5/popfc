@@ -650,3 +650,32 @@ def load_cc_intercensal_agesex(
     return out[CC_INTERCENSAL_COLUMNS].sort_values(
         ["geoid", "year", "kind", "sex", "age_band_start"]
     ).reset_index(drop=True)
+
+
+# ---------------------------------------------------------------------------
+# Vintage 2009 components of change (the only county components for 2001-2009)
+# ---------------------------------------------------------------------------
+
+DEFAULT_PEP_2000_2009_COMPONENTS = CENSUS_DIR / "2000-2010" / "co-est2009-alldata.csv"
+PEP_2000_2009_COMPONENTS_URL = (
+    "https://www2.census.gov/programs-surveys/popest/datasets/2000-2009/"
+    "counties/totals/co-est2009-alldata.csv"
+)
+
+
+def load_pep_2000_2009_components(
+    path: Path | str | None = None,
+    state_filter: str | None = "36",
+    vintage: str | None = None,
+) -> pd.DataFrame:
+    """Load Vintage 2009 components of change, years 2000-2009.
+
+    The Census Bureau revised 2000-2009 population totals after the 2010
+    census (the intercensal series) but never revised the components, so
+    these are the published births, deaths, and migration for the decade.
+    Year 2000 covers April 1 to July 1 only. Returns `COMPONENTS_LONG_COLUMNS`.
+    """
+    path = Path(path) if path is not None else DEFAULT_PEP_2000_2009_COMPONENTS
+    vintage = vintage or _derive_vintage(path, fallback="v2009")
+    df = _prepare_frame(read_csv_strings(path), state_filter=state_filter)
+    return enforce_components_long_schema(_wide_to_long_components(df, vintage=vintage))

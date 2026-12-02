@@ -795,11 +795,13 @@ plt.show()
 """),
     md("""
 **Reading the figure.** The window is the largest single choice in the
-Washington forecast. The five-year window (what production uses) carries
-forward the small net in-migration of 2021-2025 and loses about 9% by
-2050. Every longer window averages in the out-migration of the 2010s and
-loses 14% to 18%, close to the "no migration" path. The production
-baseline sits at the top of the 80% band.
+Washington forecast. The five-year window (what production used until
+2026-12-02) carries forward the small net in-migration of 2021-2025 and
+loses about 9% by 2050. Every longer window averages in the
+out-migration of the 2010s and loses 14% to 18%, close to the "no
+migration" path. The dashed line is today's production baseline, which
+since 2026-12-02 uses the 20-year pooled window for domestic migration
+and states international migration separately (Notebooks 07 and 08).
 """),
     # ---------------------------------------------------------------
     md("""
@@ -812,8 +814,9 @@ baseline sits at the top of the 80% band.
 2. **Pooling the rates is a small, consistent improvement** at every
    window and removes most of the upward lean.
 3. **For Washington County the choice moves 2050 by about 4,000 people.**
-   The production baseline (54,224, −8.6%) rests on 2021-2025. A 20-year
-   window gives about 50,000 to 51,000 (−14% to −16%).
+   The production baseline when this test was run (54,224, −8.6%) rested
+   on 2021-2025. A 20-year window gives about 50,000 to 51,000 (−14% to
+   −16%).
 4. **Expect a ten-year forecast of a county this size to miss by more
    than 2% half the time and by more than 4% one time in five**, with the
    best method here. Washington has been harder than most.
@@ -840,8 +843,11 @@ baseline sits at the top of the 80% band.
   survival uses today's state schedule for every year. Neither affects
   cohorts already born.
 
-**Nothing in production changes in this notebook.** The baseline window
-is a decision for the forecast's owner; see `docs/changelog.md`.
+**This notebook changes nothing in production.** On 2026-12-02
+production adopted the 20-year pooled window and separated
+international migration from it (Notebooks 07 and 08; see
+`docs/changelog.md`). The back-test scored window lengths with
+international migration left in; it has not scored the split.
 """),
     # ---------------------------------------------------------------
     md("""
@@ -877,8 +883,8 @@ assert (pooled_gain < 0).all(), "pooling no longer helps at 10 years"
 assert wf.loc[2050, window_label(5)] > wf.loc[2050, [window_label(w) for w in (10, 15, 20)]].max()
 assert abs(wf.loc[2026, window_label(5)] / launch_total - 1) < 0.02
 if production is not None:
-    assert abs(wf.loc[2050, window_label(5)] / production.loc[2050, "baseline"] - 1) < 0.02, (
-        "back-test engine with the 5-year window should land near the production baseline")
+    assert abs(wf.loc[2050, RECOMMENDED] / production.loc[2050, "baseline"] - 1) < 0.02, (
+        "back-test engine with the 20-year pooled window should land near the production baseline")
 print("OK — all assertions pass.")
 """),
 ]

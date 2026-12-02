@@ -272,12 +272,12 @@ print(f"(Approximation: deaths use the latest observed rate × population each y
     md("""
 ### Historical migration composition — domestic vs international
 
-The cohort-component engine doesn't separately model domestic and
-international migration; it applies a single net migration rate per
-age × sex × county derived from the residual method, averaged across
-every year-pair since 2020.
-But Census PEP publishes the two flows separately in its historical
-components data, and the recent split is informative.
+The forecast treats the two kinds of migration separately (Notebooks
+07 and 08). Domestic migration is a rate by age and sex measured over
+the 20 years before the launch year. International migration is a
+number of people per year that we state as an assumption. The Census
+Bureau's historical components show why: the two have moved very
+differently.
 
 Below: Washington County's annual net migration history broken into the
 two components. The stacked bars show domestic (typically negative, i.e.,
@@ -351,11 +351,12 @@ same years: +161 in 2022, −630 in 2023, −148 in 2024, and −364 in 2025.
 In 2024 the two components nearly canceled (net +14); in 2025 the
 domestic outflow again outweighed international arrivals (net −234).
 
-The international rise is consistent with the national post-COVID
-immigration rebound and is worth tracking in future updates. The
-forecast engine applies a single net migration rate per age × sex,
-averaged across every year-pair since 2020, so the projection averages
-over these flows rather than projecting either component separately.
+The international rise matches the national rebound in immigration
+after 2021, which ended with the 2025 policy changes. The forecast does
+not carry it forward. The baseline assumes about 11 international
+migrants a year for Washington County through 2035 and about 30 a year
+by 2040 (Notebook 08 §2b). Domestic migration is the 20-year average,
+which for Washington is a net loss of about 70 people a year.
 """),
     # ---------------------------------------------------------------
     md("""
@@ -557,8 +558,9 @@ concentrate in NB 01 (source disagreements at decennial-seam years —
 a known PEP-vs-NYSDOL methodology issue, handled by the
 reconciliation rule). The cohort-county forecasts can be trusted at
 the level of the engine's mechanics; the limitations are
-methodological (single net migration rate; national age pattern for
-ASFR; scenario knobs) rather than data-quality.
+methodological (one domestic migration rate schedule held for 25
+years; an assumed level of international migration; a national age
+pattern for fertility; scenario choices) rather than data-quality.
 """),
     # ---------------------------------------------------------------
     md("""
@@ -588,6 +590,8 @@ for name, p in paths.items():
 | `county_forecast_agesex.parquet` | Full age × sex × year × scenario       |
 | `town_forecast_totals.csv`       | 17 Washington towns × year × scenario  |
 | `town_forecast_agesex.parquet`   | Full age-band × sex × year × scenario  |
+| `international_migration_assumptions.csv` | Net international migration assumed per county, year, scenario |
+| `county_forecast_sensitivity.csv` | County totals with one assumption changed at a time |
 
 The CSVs are for analysts who want to open data in a spreadsheet; the
 parquets carry the full schema with dtypes preserved. Both can be read
@@ -604,7 +608,7 @@ column in every `data_interim/` and `data_final/` artifact.
 - 04: external data quick-look (ACS, NCHS life tables)
 - 05: ASFR
 - 06: survival rates
-- 07: net migration rates
+- 07: domestic migration rates (20-year window) and international migration history
 - 08: county forecast (cohort-component, 6 counties × 3 scenarios)
 - 09: town forecast (launch from published town totals + Hamilton-Perry + IPF, 17 Washington MCDs)
 - 10: this notebook

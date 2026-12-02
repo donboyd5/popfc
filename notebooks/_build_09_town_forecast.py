@@ -808,6 +808,56 @@ ax.legend(loc="center left", bbox_to_anchor=(1.0, 0.5), fontsize=8)
 fig.tight_layout()
 plt.show()
 """),
+    md("""
+### 5a. Every town: history joined to forecast
+
+One panel per town. Black: the Census Bureau's published July 1
+estimates (Vintage 2025, 2020 onward). Grey dots: ACS 5-year totals at
+the midpoint year, which are survey averages and noisier. Colored
+lines: the three scenarios. A forecast line that leaves the launch
+point at a sharp angle to the history is the thing to look for.
+"""),
+    code("""
+from popfc.paths import PROJECT_ROOT
+
+town_totals_all = (
+    town_forecasts.groupby(["scenario", "geoid", "geography", "year"])["population"]
+    .sum().astype(float).reset_index()
+)
+hist_w = town_hist[town_hist["geoid"].isin(town_totals_all["geoid"].unique())]
+published = hist_w[hist_w["source"] == "census_pep"]
+acs_mid = hist_w[hist_w["source"] == "census_acs5"]
+scen_colors = {"low": "C3", "baseline": "C0", "high": "C2"}
+towns_sorted = (
+    town_totals_all[(town_totals_all["scenario"] == "baseline")
+                    & (town_totals_all["year"] == LAUNCH_YEAR_TOWN)]
+    .sort_values("population", ascending=False)[["geoid", "geography"]]
+)
+
+fig, axes = plt.subplots(5, 4, figsize=(17, 16))
+axes = axes.ravel()
+for ax, (geoid, name) in zip(axes, towns_sorted.itertuples(index=False)):
+    a = acs_mid[acs_mid["geoid"] == geoid].sort_values("year")
+    ax.plot(a["year"], a["population"], "o", color="0.65", markersize=3, label="ACS 5-year (midpoint year)")
+    h = published[published["geoid"] == geoid].sort_values("year")
+    ax.plot(h["year"], h["population"], color="black", linewidth=1.8, label="published estimate")
+    for scen, color in scen_colors.items():
+        f = town_totals_all[(town_totals_all["geoid"] == geoid)
+                            & (town_totals_all["scenario"] == scen)].sort_values("year")
+        ax.plot(f["year"], f["population"], color=color, linewidth=1.5, marker="o", markersize=2.5,
+                label=f"forecast: {scen}")
+    ax.axvline(LAUNCH_YEAR_TOWN, color="grey", linewidth=0.6)
+    ax.set_title(name.replace(" town", ""), fontsize=10)
+    ax.grid(True, alpha=0.3)
+handles, labels = axes[0].get_legend_handles_labels()
+for ax in axes[len(towns_sorted):]:
+    ax.axis("off")
+axes[-1].legend(handles, labels, loc="center", fontsize=10, frameon=False)
+fig.suptitle("Washington County towns — history and forecast to 2050, three scenarios", fontsize=13)
+fig.tight_layout(rect=(0, 0, 1, 0.98))
+fig.savefig(PROJECT_ROOT / "notebooks" / "figures" / "forecast_towns.png", dpi=110)
+plt.show()
+"""),
     # ---------------------------------------------------------------
     md("""
 ### 5b. Indexed comparison — selected towns, annual interpolation

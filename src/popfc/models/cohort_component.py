@@ -44,8 +44,19 @@ uses the per-component cell rates instead of the single `m_rate` total.
 With all multipliers = 1.0 and delta = 0.0, m_dom + m_int = m_total per
 cell, so the baseline forecast is identical to the pre-Batch-4b engine.
 
-More expressive scenarios (age-specific overrides, time-varying paths)
-remain out of scope for v1.
+## International migration as people
+
+When the migration rates are domestic only
+(`popfc.models.migration.build_windowed_migration_rates(..., international=...)`),
+pass `international` to `project_one_county`: net international migrants
+by year, sex, and age at the end of the year. The engine adds them after
+aging each year:
+
+    P(x, t+1) += I(x, t+1)
+
+A negative count (net emigration) cannot take a cell below zero.
+
+More expressive scenarios (age-specific overrides) remain out of scope.
 """
 
 from __future__ import annotations
@@ -266,6 +277,27 @@ def _pop_arrays_from_frame(
     return arrays
 
 
+def _arrivals_by_year(
+    international: pd.DataFrame | None,
+    geoid: str,
+    top_code_age: int,
+) -> dict[int, dict[str, np.ndarray]] | None:
+    """{year: {sex: migrants by age}} for one county, or None."""
+    if international is None:
+        return None
+    d = international
+    if "geoid" in d.columns:
+        d = d[d["geoid"] == geoid]
+    if d["age"].max() > top_code_age or d["age"].min() < 0:
+        raise ValueError("international: ages must lie in 0..top_code_age")
+    out: dict[int, dict[str, np.ndarray]] = {}
+    for (year, sex), g in d.groupby(["year", "sex"]):
+        arr = np.zeros(top_code_age + 1, dtype=float)
+        np.add.at(arr, g["age"].astype(int).to_numpy(), g["migrants"].astype(float).to_numpy())
+        out.setdefault(int(year), {"M": np.zeros(top_code_age + 1), "F": np.zeros(top_code_age + 1)})[sex] = arr
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Single-year step
 # ---------------------------------------------------------------------------
@@ -273,8 +305,13 @@ def _pop_arrays_from_frame(
 def step_one_year(
     P: dict[str, np.ndarray],
     rates: _CompiledRates,
+    arrivals: dict[str, np.ndarray] | None = None,
 ) -> tuple[dict[str, np.ndarray], float]:
-    """Project one year forward. Returns (new P arrays, total births)."""
+    """Project one year forward. Returns (new P arrays, total births).
+
+    `arrivals` holds net international migrants per sex by age at the end
+    of the year; they are added after aging.
+    """
     omega = rates.top_code_age
 
     # 1. Total births from female population × ASFR.
@@ -308,6 +345,8 @@ def step_one_year(
         )
         # Age 0: sex's share of births, surviving to first July 1.
         new[0] = sex_births[sex] * rates.Sx_birth[sex]
+        if arrivals is not None:
+            new = np.maximum(new + arrivals[sex], 0.0)
         P_new[sex] = new
 
     return P_new, total_births
@@ -337,10 +376,16 @@ def project_one_county(
     net_mig_components: pd.DataFrame | None = None,
     net_mig_dom_multiplier: float = 1.0,
     net_mig_int_multiplier: float = 1.0,
+    international: pd.DataFrame | None = None,
     scenario: str = "baseline",
     projection_vintage: str | None = None,
 ) -> pd.DataFrame:
     """Project one county's population from base_year to end_year (inclusive).
+
+    `international` (`year`, `sex`, `age`, `migrants`, and optionally
+    `geoid`) holds net international migrants to add each year, by age at
+    the end of the year. Use it when `net_mig` holds domestic rates. A
+    forecast year with no rows gets none.
 
     Migration scenarios — two modes:
 
@@ -402,6 +447,9 @@ def project_one_county(
         geography = str(gcand[0]) if len(gcand) else geoid
 
     P = _pop_arrays_from_frame(base_pop, top_code_age=top_code_age)
+    arrivals_by_year = _arrivals_by_year(international, geoid, top_code_age)
+    if arrivals_by_year is not None:
+        projection_vintage += "_intl"
 
     rows: list[pd.DataFrame] = []
 
@@ -422,7 +470,8 @@ def project_one_county(
     # Emit base year.
     emit(base_year, P)
     for year in range(base_year + 1, end_year + 1):
-        P, _births = step_one_year(P, rates)
+        arrivals = None if arrivals_by_year is None else arrivals_by_year.get(year)
+        P, _births = step_one_year(P, rates, arrivals)
         emit(year, P)
 
     out = pd.concat(rows, ignore_index=True)

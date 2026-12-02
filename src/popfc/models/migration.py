@@ -48,6 +48,7 @@ is small.
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 # ---------------------------------------------------------------------------
@@ -229,13 +230,242 @@ def build_net_migration_rates(
 REFERENCE_PERIOD_COLUMNS: list[str] = [
     "geoid",            # 5-char county FIPS
     "geography",        # human-readable county name
-    "window_kind",      # "current" | "best" | "worst"
+    "window_kind",      # "current" | "baseline" | "best" | "worst"
     "year_start",       # first year of the window (inclusive)
     "year_end",         # last year of the window (inclusive)
     "n_years",          # number of years in the window (window_years if data is complete)
     "avg_rate",         # average annual net migration as a fraction of mid-year pop
     "notes",            # free-form
 ]
+
+
+# ---------------------------------------------------------------------------
+# Windowed, pooled rates with international migration removed
+# ---------------------------------------------------------------------------
+
+_SEXES = ("M", "F")
+
+
+def _window_arrays(
+    pop_by_age: pd.DataFrame,
+    survival: pd.DataFrame,
+    international: pd.DataFrame | None,
+    *,
+    launch_year: int,
+    window: int,
+    top_code_age: int,
+    state_geoid: str,
+    label: str,
+):
+    """Population and international migrants as [county, year, sex, age]
+    arrays for `launch_year - window .. launch_year`, plus survival arrays."""
+    if window < 1:
+        raise ValueError(f"{label}: window must be at least 1")
+    years = np.arange(launch_year - window, launch_year + 1)
+    n_ages = top_code_age + 1
+    geoids = np.array(sorted(pop_by_age["geoid"].unique()))
+    full = pd.MultiIndex.from_product(
+        [geoids, years, _SEXES, range(n_ages)], names=["geoid", "year", "sex", "age"])
+
+    def to_array(frame: pd.DataFrame, column: str, *, required: bool) -> np.ndarray:
+        d = frame[frame["year"].isin(years) & frame["geoid"].isin(geoids)]
+        s = d.groupby(["geoid", "year", "sex", "age"])[column].sum().astype(float).reindex(full)
+        if required and s.isna().any():
+            raise ValueError(
+                f"{label}: population is not complete for {years[0]}-{years[-1]}; "
+                f"first missing (geoid, year, sex, age): {s[s.isna()].index[0]}"
+            )
+        return s.fillna(0.0).to_numpy().reshape(len(geoids), len(years), len(_SEXES), n_ages)
+
+    pop = to_array(pop_by_age, "population", required=True)
+    intl = (np.zeros_like(pop) if international is None
+            else to_array(international, "migrants", required=False))
+
+    surv = survival[survival["geoid"] == state_geoid]
+    closed, boundary = [], []
+    for sex in _SEXES:
+        d = surv[surv["sex"] == sex]
+        c = (d[d["band_type"] == "closed"].set_index("age")["Sx"].astype(float)
+             .reindex(range(top_code_age - 1)))
+        b = d[d["band_type"] == "boundary"]
+        if c.isna().any() or len(b) != 1 or int(b["age"].iloc[0]) != top_code_age:
+            raise ValueError(
+                f"{label}: survival schedule {state_geoid!r} sex {sex!r} is not complete "
+                f"for top code {top_code_age}"
+            )
+        closed.append(c.to_numpy())
+        boundary.append(float(b["Sx"].iloc[0]))
+    names = pop_by_age.dropna(subset=["geography"]).groupby("geoid")["geography"].last()
+    return geoids, names, years, pop, intl, np.array(closed), np.array(boundary)
+
+
+def build_windowed_migration_rates(
+    pop_by_age: pd.DataFrame,
+    survival: pd.DataFrame,
+    *,
+    launch_year: int,
+    window: int,
+    international: pd.DataFrame | None = None,
+    top_code_age: int = 85,
+    state_geoid: str = "36000",
+) -> pd.DataFrame:
+    """Net migration rates pooled over the `window` year-pairs ending at
+    `launch_year`, with international migrants removed first.
+
+    For each county, sex, and source age x the rate is
+
+        m(x) = sum_t [P(x+1, t+1) - I(x+1, t+1)] / sum_t P(x, t)  -  S(x)
+
+    summed over the year-pairs t -> t+1 in the window. Dividing the sums
+    (instead of averaging yearly ratios) weights each year by the size of
+    the cohort, so a year with 3 people in a cell cannot swing the rate the
+    way a year with 30 can.
+
+    `international` (`geoid`, `year`, `sex`, `age`, `migrants`; year ending
+    July 1, age at the end of the year) is the net international migration
+    to take out; a missing county-year counts as zero. With it, `m` is the
+    domestic rate and the forecast must add international migrants back as
+    people (`project_one_county(..., international=...)`). Without it, `m`
+    is total net migration.
+
+    Returns `NET_MIGRATION_RATES_COLUMNS`. A cell whose source population is
+    zero in every year gets `m = 0`.
+    """
+    geoids, names, years, pop, intl, s_closed, s_boundary = _window_arrays(
+        pop_by_age, survival, international, launch_year=launch_year, window=window,
+        top_code_age=top_code_age, state_geoid=state_geoid,
+        label="build_windowed_migration_rates",
+    )
+    n_ages = top_code_age + 1
+    p0, p1 = pop[:, :-1], pop[:, 1:] - intl[:, 1:]
+    src = p0[..., : n_ages - 2].sum(axis=1)
+    dst = p1[..., 1: n_ages - 1].sum(axis=1)
+    bsrc = (p0[..., n_ages - 2] + p0[..., n_ages - 1]).sum(axis=1)
+    bdst = p1[..., n_ages - 1].sum(axis=1)
+    m_closed = np.where(src > 0, dst / np.where(src > 0, src, 1.0) - s_closed, 0.0)
+    m_boundary = np.where(bsrc > 0, bdst / np.where(bsrc > 0, bsrc, 1.0) - s_boundary, 0.0)
+
+    basis = f"pooled over {window} pairs, {years[0]}-{years[1]} through {years[-2]}-{years[-1]}"
+    notes = "international migration removed (domestic rate)" if international is not None else ""
+    n_g, n_src = len(geoids), n_ages - 2
+    closed = pd.DataFrame({
+        "geoid": np.repeat(geoids, len(_SEXES) * n_src),
+        "sex": np.tile(np.repeat(_SEXES, n_src), n_g),
+        "band_type": "closed",
+        "age": np.tile(np.arange(1, n_ages - 1), n_g * len(_SEXES)),
+        "source_age": np.tile(np.arange(0, n_src), n_g * len(_SEXES)),
+        "m_rate": m_closed.reshape(-1),
+    })
+    boundary = pd.DataFrame({
+        "geoid": np.repeat(geoids, len(_SEXES)),
+        "sex": np.tile(_SEXES, n_g),
+        "band_type": "boundary",
+        "age": top_code_age,
+        "source_age": top_code_age - 1,
+        "m_rate": m_boundary.reshape(-1),
+    })
+    out = pd.concat([closed, boundary], ignore_index=True)
+    out["geography"] = out["geoid"].map(names)
+    out["year_basis"] = basis
+    out["n_year_pairs"] = window
+    out["notes"] = notes
+    out["m_rate"] = out["m_rate"].astype("Float64")
+    out["n_year_pairs"] = out["n_year_pairs"].astype("Int64")
+    return (out[NET_MIGRATION_RATES_COLUMNS]
+            .sort_values(["geoid", "sex", "band_type", "age"]).reset_index(drop=True))
+
+
+RESIDUAL_BY_YEAR_COLUMNS: list[str] = [
+    "geoid", "geography", "year",          # year the pair ends (July 1)
+    "start_population",                    # all ages, July 1 of the year before
+    "net_migrants",                        # residual, ages 1 and over at the end of the year
+    "international_migrants",              # the part removed, same ages
+    "domestic_migrants",                   # net_migrants - international_migrants
+]
+
+
+def residual_migration_by_year(
+    pop_by_age: pd.DataFrame,
+    survival: pd.DataFrame,
+    *,
+    launch_year: int,
+    window: int,
+    international: pd.DataFrame | None = None,
+    top_code_age: int = 85,
+    state_geoid: str = "36000",
+) -> pd.DataFrame:
+    """Net migrants implied by each year-pair in the window, per county.
+
+    `net_migrants` is the end population aged 1 and over minus the start
+    population survived one year. A county whose death rates differ from
+    the schedule's shows the difference here. `domestic_migrants` is what
+    `build_windowed_migration_rates` turns into rates.
+    """
+    geoids, names, years, pop, intl, s_closed, s_boundary = _window_arrays(
+        pop_by_age, survival, international, launch_year=launch_year, window=window,
+        top_code_age=top_code_age, state_geoid=state_geoid, label="residual_migration_by_year",
+    )
+    n_ages = top_code_age + 1
+    p0, p1 = pop[:, :-1], pop[:, 1:]
+    closed = p1[..., 1: n_ages - 1] - p0[..., : n_ages - 2] * s_closed
+    boundary = p1[..., n_ages - 1] - (p0[..., n_ages - 2] + p0[..., n_ages - 1]) * s_boundary
+    net = closed.sum(axis=(-1, -2)) + boundary.sum(axis=-1)
+    i = intl[:, 1:, :, 1:].sum(axis=(-1, -2))
+    out = pd.DataFrame({
+        "geoid": np.repeat(geoids, window),
+        "year": np.tile(years[1:], len(geoids)),
+        "start_population": p0.sum(axis=(-1, -2)).reshape(-1),
+        "net_migrants": net.reshape(-1),
+        "international_migrants": i.reshape(-1),
+    })
+    out["domestic_migrants"] = out["net_migrants"] - out["international_migrants"]
+    out["geography"] = out["geoid"].map(names)
+    return out[RESIDUAL_BY_YEAR_COLUMNS]
+
+
+def migration_reference_windows(
+    by_year: pd.DataFrame,
+    *,
+    span: int = 5,
+    column: str = "domestic_migrants",
+) -> pd.DataFrame:
+    """The whole window and its best and worst `span`-year stretches.
+
+    `by_year` is `RESIDUAL_BY_YEAR_COLUMNS`. A stretch's rate is its summed
+    migrants divided by its summed start populations. Returns
+    `REFERENCE_PERIOD_COLUMNS` with `window_kind` "baseline" (all years),
+    "best", and "worst". Adding `best - baseline` to every age's rate moves
+    the county's migration to the level of its best stretch and leaves the
+    age pattern alone.
+    """
+    rows = []
+    for geoid, g in by_year.sort_values("year").groupby("geoid"):
+        years = g["year"].to_numpy()
+        mig = g[column].astype(float).to_numpy()
+        popn = g["start_population"].astype(float).to_numpy()
+        if len(years) < span or (np.diff(years) != 1).any():
+            raise ValueError(
+                f"migration_reference_windows: {geoid} needs {span} or more consecutive years")
+        csum_m = np.concatenate([[0.0], np.cumsum(mig)])
+        csum_p = np.concatenate([[0.0], np.cumsum(popn)])
+        rates = (csum_m[span:] - csum_m[:-span]) / (csum_p[span:] - csum_p[:-span])
+        picks = {
+            "baseline": (0, len(years) - 1, mig.sum() / popn.sum()),
+            "best": (int(rates.argmax()), int(rates.argmax()) + span - 1, float(rates.max())),
+            "worst": (int(rates.argmin()), int(rates.argmin()) + span - 1, float(rates.min())),
+        }
+        for kind, (i0, i1, rate) in picks.items():
+            rows.append({
+                "geoid": geoid, "geography": g["geography"].iloc[0], "window_kind": kind,
+                "year_start": int(years[i0]), "year_end": int(years[i1]),
+                "n_years": i1 - i0 + 1, "avg_rate": float(rate),
+                "notes": f"{column} / start population, years ending July 1",
+            })
+    out = pd.DataFrame(rows)
+    out["avg_rate"] = out["avg_rate"].astype("Float64")
+    for c in ("year_start", "year_end", "n_years"):
+        out[c] = out[c].astype("Int64")
+    return out[REFERENCE_PERIOD_COLUMNS]
 
 
 def historical_reference_periods(

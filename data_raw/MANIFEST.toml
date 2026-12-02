@@ -7,9 +7,9 @@
 # size in bytes, on-disk mtime, and the source URL / download-spec name
 # when those are known.
 
-generated_at = "2026-12-01T17:45:52.894174+00:00"
-n_files = 136
-total_bytes = 613018705
+generated_at = "2026-12-02T18:58:05.724459+00:00"
+n_files = 138
+total_bytes = 617213489
 
 
 [file."data_raw/acs/2009/B01001_state36_in_county_115_county_subdivision.json"]
@@ -351,6 +351,13 @@ sha256 = "273e56203b61c2ccfb05a54c9b2b025b0521e3764b175469ca22bcad4b6ae8f6"
 size_bytes = 370855
 mtime = "2026-04-19T11:23:09.938104+00:00"
 
+[file."data_raw/census/2000-2010/co-est2009-alldata.csv"]
+sha256 = "e33e150ef30497085e1c287b994dfad6cf0b553bee1921916e55b0cf35174f26"
+size_bytes = 3678541
+mtime = "2026-12-02T18:43:47.337656+00:00"
+download_spec = "census_pep_v2009_county_alldata"
+source_url = "https://www2.census.gov/programs-surveys/popest/datasets/2000-2009/counties/totals/co-est2009-alldata.csv"
+
 [file."data_raw/census/2010-2020/co-est2020-alldata.csv"]
 sha256 = "983708e1b68c8e7c4ecbef4d45137bea34ee286abe07662ccc0d6dfc6411fe83"
 size_bytes = 4012355
@@ -485,6 +492,13 @@ mtime = "2026-04-19T11:23:10.190437+00:00"
 sha256 = "654032fbb805bc9a7c124ba04ad47e170f5d9dc9d4974a73edfc20598fde77d8"
 size_bytes = 3644730
 mtime = "2026-04-19T11:23:10.199138+00:00"
+
+[file."data_raw/census/projections/np2023_d4_mid.csv"]
+sha256 = "9683e4d31fc6d1cc13b7d5f9fe3ff6e1ff8ac4178fa31c4aefc25567514840dc"
+size_bytes = 516243
+mtime = "2026-12-02T18:43:47.340645+00:00"
+download_spec = "census_natproj_2023_nim_mid"
+source_url = "https://www2.census.gov/programs-surveys/popproj/datasets/2023/2023-popproj/np2023_d4_mid.csv"
 
 [file."data_raw/census/saipe/allpovu.xls"]
 sha256 = "38a45f1aa8e2342be7e3b0ac0e4282ec504ed69818856f40b5bd2e2a863cef75"

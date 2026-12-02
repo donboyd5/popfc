@@ -447,6 +447,38 @@ _register_backtest_history()
 
 
 # ---------------------------------------------------------------------------
+# International migration inputs (Notebook 07)
+# ---------------------------------------------------------------------------
+
+def _register_international():
+    from popfc.data.census import (
+        DEFAULT_PEP_2000_2009_COMPONENTS,
+        PEP_2000_2009_COMPONENTS_URL,
+    )
+    from popfc.data.census_projections import DEFAULT_NP2023_NIM, NP2023_NIM_URL
+    register(DownloadSpec(
+        name="census_pep_v2009_county_alldata",
+        target=DEFAULT_PEP_2000_2009_COMPONENTS,
+        description="Census PEP Vintage 2009 — county totals and components of change, 2000-2009",
+        source_url=PEP_2000_2009_COMPONENTS_URL,
+        fetcher=_http_get_to_file,
+    ))
+    register(DownloadSpec(
+        name="census_natproj_2023_nim_mid",
+        target=DEFAULT_NP2023_NIM,
+        description=(
+            "Census 2023 National Population Projections — net international "
+            "migration by sex and single year of age, main series"
+        ),
+        source_url=NP2023_NIM_URL,
+        fetcher=_http_get_to_file,
+    ))
+
+
+_register_international()
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 

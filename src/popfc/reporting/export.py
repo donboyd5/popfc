@@ -22,6 +22,8 @@ Outputs written by `write_final_exports()`:
 | `town_launch_population.csv`      | launch-year age-band × sex + per-row provenance, 17 Washington towns |
 | `launch_components.csv`           | births, deaths, migration by year, each value observed / controlled / estimated (cohort) |
 | `launch_component_coverage.csv`   | latest published year per component of change (cohort) |
+| `international_migration_assumptions.csv` | net international migration assumed per county, year, and scenario, with the national level and county share behind it (cohort) |
+| `county_forecast_sensitivity.csv` | county totals by year with one assumption changed at a time (cohort) |
 
 Counties exported: Washington plus the 5 validation-cohort counties.
 """
@@ -210,6 +212,22 @@ def write_launch_component_coverage(
     return path
 
 
+def write_international_assumptions(out_dir: Path) -> Path:
+    """Net international migration assumed per county, year, and scenario."""
+    src = pd.read_parquet(DATA_INTERIM / "international_migration_assumptions.parquet")
+    path = out_dir / "international_migration_assumptions.csv"
+    src.to_csv(path, index=False)
+    return path
+
+
+def write_county_forecast_sensitivity(out_dir: Path) -> Path:
+    """County totals by year with one assumption changed at a time."""
+    src = pd.read_parquet(DATA_INTERIM / "county_forecasts_sensitivity.parquet")
+    path = out_dir / "county_forecast_sensitivity.csv"
+    src.assign(population=src["population"].round(1)).to_csv(path, index=False)
+    return path
+
+
 def write_final_exports(out_dir: Path | None = None) -> dict[str, Path]:
     """Run every export and return a dict of {name: path}."""
     out_dir = _ensure_dir(Path(out_dir) if out_dir is not None else DATA_FINAL)
@@ -227,4 +245,6 @@ def write_final_exports(out_dir: Path | None = None) -> dict[str, Path]:
         "town_launch_population":      write_town_launch_population(out_dir),
         "launch_components":           write_launch_components(out_dir),
         "launch_component_coverage":   write_launch_component_coverage(out_dir),
+        "international_assumptions":   write_international_assumptions(out_dir),
+        "county_forecast_sensitivity": write_county_forecast_sensitivity(out_dir),
     }

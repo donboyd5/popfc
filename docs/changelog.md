@@ -11,7 +11,7 @@ the substantive changes. Entries are newest first.
 
 ---
 
-## 2026-12-01 — `feat/county-backtest` (pull request open, not yet merged)
+## 2026-12-01 — `feat/county-backtest` (merged 2026-12-02, pull requests #32 and #33)
 
 **Adds a back-test of the county method. Production forecasts are
 unchanged.** The question behind it: the baseline carries forward

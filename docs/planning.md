@@ -133,7 +133,7 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
   of the low-high range; the user has been told. **263 tests pass.**
   Details: `docs/changelog.md`, `docs/methodology.md` §"Special
   populations".
-- **Done 2026-12-01 on `feat/county-backtest` (pull request open):** a
+- **Done 2026-12-01 on `feat/county-backtest` (merged 2026-12-02, pull requests #32 and #33):** a
   **back-test of the county method** for all 62 counties, launches
   1995-2024 (`popfc.backtest`, Notebook 14), on a new 1990-2025
   single-year age history for every county

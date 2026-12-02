@@ -114,8 +114,11 @@ LAUNCH_YEAR = 2025   # year of the Vintage 2025 total we foot to
   since 2026-12-02 are domestic rates pooled over 20 year-pairs
   (Notebook 07). This audit tests the launch fill-in, not the
   migration method.
-- Survival: the production schedule (NY 2022; USALEEP-adjusted for
-  Washington). It does not depend on the population vintage.
+- Survival: the schedule production used until 2026-12-02 (NY 2022;
+  USALEEP-adjusted for Washington). It does not depend on the
+  population vintage. Production now scales the state schedule to each
+  county's published deaths (Notebook 07 §2b); this audit keeps the
+  earlier schedule because it tests the launch fill-in, not mortality.
 - Fertility: the production ASFR schedule for 2024. **Small leak:** we
   computed that schedule from Vintage 2025 births and female population
   for 2024, not the Vintage 2024 figures. It affects only the age-0 cell.

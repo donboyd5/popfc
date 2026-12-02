@@ -51,6 +51,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from popfc.models.mortality import survival_arrays_by_geoid
+
 # ---------------------------------------------------------------------------
 # Output schema
 # ---------------------------------------------------------------------------
@@ -254,11 +256,12 @@ def _window_arrays(
     launch_year: int,
     window: int,
     top_code_age: int,
-    state_geoid: str,
+    state_geoid: str | None,
     label: str,
 ):
     """Population and international migrants as [county, year, sex, age]
-    arrays for `launch_year - window .. launch_year`, plus survival arrays."""
+    arrays for `launch_year - window .. launch_year`, plus survival arrays
+    `[county, sex, age]` and `[county, sex]`."""
     if window < 1:
         raise ValueError(f"{label}: window must be at least 1")
     years = np.arange(launch_year - window, launch_year + 1)
@@ -281,22 +284,10 @@ def _window_arrays(
     intl = (np.zeros_like(pop) if international is None
             else to_array(international, "migrants", required=False))
 
-    surv = survival[survival["geoid"] == state_geoid]
-    closed, boundary = [], []
-    for sex in _SEXES:
-        d = surv[surv["sex"] == sex]
-        c = (d[d["band_type"] == "closed"].set_index("age")["Sx"].astype(float)
-             .reindex(range(top_code_age - 1)))
-        b = d[d["band_type"] == "boundary"]
-        if c.isna().any() or len(b) != 1 or int(b["age"].iloc[0]) != top_code_age:
-            raise ValueError(
-                f"{label}: survival schedule {state_geoid!r} sex {sex!r} is not complete "
-                f"for top code {top_code_age}"
-            )
-        closed.append(c.to_numpy())
-        boundary.append(float(b["Sx"].iloc[0]))
+    closed, boundary, _ = survival_arrays_by_geoid(
+        survival, list(geoids), top_code_age=top_code_age, reference_geoid=state_geoid)
     names = pop_by_age.dropna(subset=["geography"]).groupby("geoid")["geography"].last()
-    return geoids, names, years, pop, intl, np.array(closed), np.array(boundary)
+    return geoids, names, years, pop, intl, closed, boundary
 
 
 def build_windowed_migration_rates(
@@ -307,7 +298,7 @@ def build_windowed_migration_rates(
     window: int,
     international: pd.DataFrame | None = None,
     top_code_age: int = 85,
-    state_geoid: str = "36000",
+    state_geoid: str | None = "36000",
 ) -> pd.DataFrame:
     """Net migration rates pooled over the `window` year-pairs ending at
     `launch_year`, with international migrants removed first.
@@ -327,6 +318,10 @@ def build_windowed_migration_rates(
     domestic rate and the forecast must add international migrants back as
     people (`project_one_county(..., international=...)`). Without it, `m`
     is total net migration.
+
+    `state_geoid` names the one survival schedule used for every county.
+    Pass `state_geoid=None` when `survival` holds a schedule per county
+    (`popfc.models.mortality.calibrate_survival_to_deaths`).
 
     Returns `NET_MIGRATION_RATES_COLUMNS`. A cell whose source population is
     zero in every year gets `m = 0`.
@@ -392,7 +387,7 @@ def residual_migration_by_year(
     window: int,
     international: pd.DataFrame | None = None,
     top_code_age: int = 85,
-    state_geoid: str = "36000",
+    state_geoid: str | None = "36000",
 ) -> pd.DataFrame:
     """Net migrants implied by each year-pair in the window, per county.
 
@@ -407,8 +402,8 @@ def residual_migration_by_year(
     )
     n_ages = top_code_age + 1
     p0, p1 = pop[:, :-1], pop[:, 1:]
-    closed = p1[..., 1: n_ages - 1] - p0[..., : n_ages - 2] * s_closed
-    boundary = p1[..., n_ages - 1] - (p0[..., n_ages - 2] + p0[..., n_ages - 1]) * s_boundary
+    closed = p1[..., 1: n_ages - 1] - p0[..., : n_ages - 2] * s_closed[:, None]
+    boundary = p1[..., n_ages - 1] - (p0[..., n_ages - 2] + p0[..., n_ages - 1]) * s_boundary[:, None]
     net = closed.sum(axis=(-1, -2)) + boundary.sum(axis=-1)
     i = intl[:, 1:, :, 1:].sum(axis=(-1, -2))
     out = pd.DataFrame({

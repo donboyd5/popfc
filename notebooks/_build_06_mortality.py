@@ -428,9 +428,16 @@ the oldest ages where the differential bites hardest).
 """),
     # ---------------------------------------------------------------
     md("""
-## 6c. USALEEP qx-ratio-adjusted NVSR for Washington — production schedule
+## 6c. USALEEP qx-ratio-adjusted NVSR for Washington — a diagnostic since 2026-12-02
 
-We **use** the USALEEP differential rather than just documenting it.
+**The forecast no longer uses this schedule.** It implies death rates
+for Washington County about 5% below the state's, while the county's
+published deaths for 2023-2025 are 16% above what the state schedule
+implies. Since 2026-12-02 Notebook 07 §2b scales the state schedule to
+each county's published deaths, for every county, and the forecast uses
+that. The section stays as a record of the USALEEP evidence, which is
+for 2010-2015.
+
 Approach: compute the per-USALEEP-band qx ratio (Washington-aggregate ÷
 NY-aggregate, both from USALEEP 2010-2015) and apply it as a
 multiplicative adjustment to NVSR NY 2022 single-year qx values.
@@ -439,8 +446,8 @@ This preserves the **period match** (NVSR 2022, contemporaneous with
 the forecast base) while capturing the **Washington-specific mortality
 differential** measured under USALEEP. The adjusted table is added to
 `data_interim/survival_rates.parquet` alongside the existing NY state
-schedule; Notebook 08 picks `survival_geoid="36115"` for Washington
-and `"36000"` for the other 5 cohort counties.
+schedule. Until 2026-12-02 Notebook 08 picked `survival_geoid="36115"`
+for Washington and `"36000"` for the other 5 cohort counties.
 
 Implementation: `usaleep_qx_band_ratio()` + `apply_qx_ratio_to_life_table()`
 in `popfc.data.nchs`.

@@ -11,6 +11,147 @@ the substantive changes. Entries are newest first.
 
 ---
 
+## 2026-12-02 — `feat/migration-window` (pull request open, not merged)
+
+**Changes the production forecast.** Migration now has two parts:
+domestic migration as rates measured over 20 years, and international
+migration as a number of people a year that we state as an assumption.
+
+**Why.** Two problems with one net rate over 2020-2025:
+
+- The back-test (entry below) found a five-year window the least
+  accurate of four at ten years.
+- Those five years include the 2022-2024 surge in international
+  migration (US net 2.7 million in the year ending July 2024). The
+  Census Bureau estimates 1.26 million for 2025 and projects about
+  321,000 for 2026. The user's concern: for international migration the
+  recent past says more about the next ten years than any long average.
+  A longer window alone would still carry forward an average level
+  that policy has since changed.
+
+**Domestic migration.** `build_windowed_migration_rates` pools the 20
+year-pairs before the launch year (2005-06 through 2024-25) and takes
+international migrants out of each cohort before measuring. Population
+is the household population (state prisoners set aside; the 2005-2007
+prison count is held at the 2008 DOCCS count).
+
+**International migration.**
+
+- History 2001-2025 for every NY county and the US
+  (`build_international_history`): Vintage 2009 for 2001-2009, Vintage
+  2020 for 2011-2020, Vintage 2025 for 2021-2025, and 2010 estimated
+  (labeled) because no vintage covers that full year.
+- Age and sex pattern: national, from the Census Bureau's 2023 National
+  Population Projections, 2026-2035.
+- Forecast: national level × the county's share of the national total
+  over 2011-2025. The engine adds the people after aging
+  (`project_one_county(..., international=...)`).
+
+**Scenarios** (defaults; the user has not yet settled them):
+
+| Scenario | Fertility | Domestic migration | US net international migration |
+|---|---|---|---|
+| low | −15% | county's worst five-year stretch of the 20 | none |
+| baseline | as measured | 20-year average | 321,000 for 2026-2035, then a straight line to the Census 2023 projection by 2040 |
+| high | +15% | county's best five-year stretch of the 20 | Census 2023 projection from 2026 (about 865,000 to 940,000) |
+
+**Washington County, people a year.** History: 20-year average net
+migration −40 (international +29, domestic −69); last five years net
++65 (international +83, domestic −18). Assumed: domestic −68 baseline,
+−212 low (2012-2016), +105 high (2006-2010), on the 2025 household
+population; international 11 for 2026-2035 rising to 30 by 2040
+(baseline), 29 to 31 (high), 0 (low).
+
+**Results, 2050 population.**
+
+| County | 2025 | Baseline | Change | Low | High | Baseline before this change |
+|---|---|---|---|---|---|---|
+| Washington | 59,353 | 50,209 | −15.4% | 44,986 | 56,203 | 54,224 |
+| Saratoga | 241,343 | 233,653 | −3.2% | 212,680 | 254,167 | |
+| Warren | 65,020 | 52,745 | −18.9% | 48,689 | 56,876 | |
+| Rensselaer | 160,510 | 142,655 | −11.1% | 123,668 | 156,016 | |
+| Essex | 36,438 | 26,474 | −27.3% | 22,692 | 29,069 | |
+| Columbia | 60,168 | 45,680 | −24.1% | 42,182 | 52,720 | |
+
+Washington baseline path: 59,353 (2025), 58,259 (2030), 56,675 (2035),
+54,750 (2040), 50,209 (2050). Components 2026-2050: births 11,701,
+deaths 19,442, domestic migration −1,929, international +525.
+
+**One assumption changed at a time** (Washington, 2050, difference from
+the baseline of 50,209; Notebook 08 §5c):
+
+| Change | 2050 | Difference |
+|---|---|---|
+| Previous method (five-year window, international left in) | 54,224 | +4,015 |
+| 20-year window, international left in | 50,336 | +127 |
+| International: none | 49,551 | −658 |
+| International: 321,000 US level held to 2050 | 49,901 | −308 |
+| International: Census 2023 projection from 2026 | 50,531 | +322 |
+| Domestic: worst five years | 47,268 | −2,940 |
+| Domestic: best five years | 53,950 | +3,742 |
+| Fertility 15% lower | 48,451 | −1,758 |
+| Fertility 15% higher | 51,977 | +1,769 |
+
+The window length accounts for nearly all of the fall from 54,224.
+For Washington the international assumption moves 2050 by a few
+hundred people either way; domestic migration is the large uncertainty.
+
+**Towns.** Rerun against the new county forecast; the 17 towns sum to
+the county in every year and scenario. Baseline 2025 to 2050: 16 towns
+fall between 8% (Fort Edward) and 26% (Easton); Whitehall rises 10%
+against a flat history, which comes from the town model's cohort
+ratios for Whitehall and predates this change. Notebook 09 §5a is a new
+chart of every town with history joined to forecast.
+
+**Things a reader should know.**
+
+- The baseline bends down at the launch year. Washington's household
+  population fell about 110 a year over 2019-2025; the baseline falls
+  about 220 a year over 2025-2030, because it assumes 20-year-average
+  domestic migration (−68 a year against −18 in the last five) and 11
+  international migrants a year (against 83).
+- County international figures are the Census Bureau's allocation of a
+  national estimate, not counts. Washington's share of the national
+  total was about three times higher in 2023-2025 than in 2011-2019;
+  the forecast uses the 2011-2025 share. At a US level of 321,000 the
+  share years matter little: 5 a year (2011-2019 share), 11 (2011-2025,
+  used), 16 (2021-2025), 33 (2025 alone).
+- 321,000 is a Census Bureau projection (January 2026), not an
+  estimate. Vintage 2026 arrives in spring 2027.
+- The back-test has not scored the split method; it scored window
+  lengths with international migration left in.
+
+**Fixed along the way.** Notebook 08's components-of-change table paired
+the flows of year t to t+1 with the population change of t−1 to t.
+Flows now carry year t+1.
+
+**No longer used.** Notebooks 07 and 08 do not call the Batch 4b rate
+decomposition (`decompose_net_migration`, the engine's component mode)
+or write `net_migration_components.parquet` and
+`county_forecasts_components.parquet`. The code and its tests remain
+pending the user's decision.
+
+**New files.** `popfc.models.international`,
+`popfc.data.census_projections`, `load_pep_2000_2009_components`;
+interim `international_migration_history.parquet`,
+`international_age_pattern.parquet`, `migration_by_year.parquet`,
+`net_migration_rates_alternatives.parquet`,
+`international_migration_assumptions.parquet`,
+`county_forecasts_sensitivity.parquet`; final
+`international_migration_assumptions.csv`,
+`county_forecast_sensitivity.csv`; raw
+`data_raw/census/2000-2010/co-est2009-alldata.csv`,
+`data_raw/census/projections/np2023_d4_mid.csv` (both in
+`MANIFEST.toml` and the download registry).
+
+**Verification.** 295 tests pass (16 new). The full pipeline
+(`make run-all`, Notebooks 01-10) ran clean, and Notebooks 11-14 were
+rerun. Notebook 14 checked that its five-year forecast lands near the
+production baseline; it now checks the 20-year pooled forecast (50,019
+against 50,209).
+
+---
+
 ## 2026-12-01 — `feat/county-backtest` (merged 2026-12-02, pull requests #32 and #33)
 
 **Adds a back-test of the county method. Production forecasts are

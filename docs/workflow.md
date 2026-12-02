@@ -33,7 +33,8 @@ If you came here asking "do I run a script or open each notebook?" — the short
                 + ACS B01001/B07001/B06001 caches under data_raw/acs/
   Notebook 05 → asfr.parquet                        (scaled fertility rates)
   Notebook 06 → survival_rates.parquet              (single-year Sx from life table)
-  Notebook 07 → net_migration_rates.parquet         (residual method m(x, sex))
+  Notebook 07 → net_migration_rates.parquet         (domestic rates m(x, sex), 20-year window)
+              → international_migration_history.parquet (county + US, 2001 to launch year)
                                        │
                                        ▼
   Notebook 08 → launch_population.parquet           (launch year = latest published
@@ -165,13 +166,20 @@ rates (S(x)=L(x+1)/L(x), boundary at age 100 via Preston's combined formula).
 ### 07 — Migration prep
 
 **Reads:** `county_agesex.parquet`, `life_tables.parquet`,
-`special_population.parquet`, `county_components.parquet`
-**Writes:** `net_migration_rates.parquet`, `net_migration_components.parquet`
-**Method:** residual method — net migration is what's left after
-projecting last year's pop forward by survival, measured on the
-population without state prisoners. Averaged across every year-pair in
-the Census single-year-of-age file (2020-21 through 2024-25 under
-Vintage 2025) to reduce noise. §2b shows what removing prisoners changes.
+`special_population.parquet`, Census components of change (Vintages
+2009, 2020, 2025), the Census 2023 national projection of net
+international migration, and the NCHS bridged-race files (to build the
+1990-2025 history)
+**Writes:** `county_agesex_history.parquet`,
+`international_migration_history.parquet`,
+`international_age_pattern.parquet`, `net_migration_rates.parquet`,
+`net_migration_rates_alternatives.parquet`, `migration_by_year.parquet`
+**Method:** builds each county's net international migration per year
+and spreads it by a national age pattern; then measures **domestic**
+migration rates by the residual method, pooled over the 20 year-pairs
+before the launch year, on the population without state prisoners and
+without that year's international migrants. §3a shows migrants by year;
+§3b shows what removing prisoners changes; §4 checks the rates.
 
 ### 08 — County forecast
 
@@ -180,7 +188,9 @@ Vintage 2025) to reduce noise. §2b shows what removing prisoners changes.
 `special_population.parquet`
 **Writes:** `county_forecasts.parquet`, `launch_population.parquet`,
 `launch_summary.parquet`, `launch_components.parquet`,
-`launch_component_coverage.parquet`
+`launch_component_coverage.parquet`,
+`international_migration_assumptions.parquet`,
+`county_forecasts_sensitivity.parquet`
 **Method:** sets the launch year to the latest year with a published
 county total, builds the launch population with `popfc.launch` (footed
 to that total, every value labeled observed / controlled / estimated),
@@ -188,7 +198,11 @@ sets the state prison population aside (§1a), then runs the
 cohort-component engine in `popfc.models.cohort_component` on the rest
 for Washington + 5 validation counties to 2050 under three scenarios
 (low / baseline / high), and adds the prison population back at its
-launch-year level. Overlays the Cornell PAD benchmark. Stops if a
+launch-year level. Each scenario sets fertility, domestic migration
+(§2a: the county's 20-year average, worst, and best five-year
+stretch), and international migration (§2b: a national level times
+the county's share; the constants at the top of the notebook set the
+level). §5c changes one assumption at a time. Overlays the Cornell PAD benchmark. Stops if a
 Census PEP component of change does not reach the launch year.
 
 ### 09 — Town forecast

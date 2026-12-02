@@ -133,7 +133,7 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
   of the low-high range; the user has been told. **263 tests pass.**
   Details: `docs/changelog.md`, `docs/methodology.md` §"Special
   populations".
-- **Done 2026-12-01 on `feat/county-backtest` (pull request open):** a
+- **Done 2026-12-01 on `feat/county-backtest` (merged 2026-12-02, pull requests #32 and #33):** a
   **back-test of the county method** for all 62 counties, launches
   1995-2024 (`popfc.backtest`, Notebook 14), on a new 1990-2025
   single-year age history for every county
@@ -146,6 +146,25 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
   production baseline's 54,224 (−8.6%). **Production is unchanged; the
   window is the user's decision** (recommendation on file: 20 years,
   pooled). **279 tests pass.**
+- **Done 2026-12-02 on `feat/migration-window` (merged 2026-12-02, pull
+  requests #34 and #35):** the user chose to act on the back-test, with one concern:
+  for **international** migration the recent past (the 2025-2026 policy
+  changes) says more about the next ten years than a long average.
+  Migration now has two parts. **Domestic**: rates pooled over the 20
+  year-pairs before the launch year, measured after taking
+  international migrants out (`build_windowed_migration_rates`).
+  **International**: people per year, national level × the county's
+  2011-2025 share, added by the engine
+  (`popfc.models.international`). Baseline national level: 321,000
+  for 2026-2035 (Census Bureau, January 2026), then a straight line to
+  the Census 2023 projection by 2040. **Washington baseline 2050 is
+  50,209 (−15.4%; was 54,224)**; low 44,986, high 56,203. Towns rerun
+  and sum to the county. **295 tests pass.** The user confirmed the
+  scenario definitions, the international path after 2035, and the
+  share years on 2026-12-02. **Still open:** whether to delete the
+  unused Batch 4b decomposition code; follow-ups in issue #36. Details: `docs/changelog.md`,
+  `docs/methodology.md` §"Domestic migration via the residual method"
+  and §"International migration".
 - **Open issues:** #28 (the CCR cap floors survival at the oldest
   ages), #29 (engine deaths run about 20% below published deaths; the
   offsetting error is in old-age migration), #30 (special-population
@@ -533,9 +552,11 @@ Copy-paste into a new session to continue:
 > **towns** launch from the published 2025 town totals and run to 2050. The
 > forecast sets the **state prison population** aside before measuring
 > migration and holds it at its launch-year level (county and Fort Ann).
-> Washington baseline 2050 is **54,224** (−8.6% from 59,353 in 2025; it was
-> 48,298 before the prison fix). All of this is on `main` since 2026-12-01;
-> **263 tests pass**.
+> **Migration has two parts (merged 2026-12-02, pull requests #34 and #35):** domestic migration is a rate by age and sex pooled over the 20
+> years before launch; international migration is a stated number of people a
+> year (national level × county share). Washington baseline 2050 is **50,209**
+> (−15.4% from 59,353 in 2025; it was 54,224 with one net rate over 2020-2025).
+> All of this is on `main`. **295 tests pass**.
 >
 > **Where to find current state:** `docs/changelog.md` is the canonical
 > "what we did recently" record (newest first) — read it for the latest
@@ -556,7 +577,9 @@ Copy-paste into a new session to continue:
 > - `data_interim/county_forecasts.parquet` — 6 counties × 3 scenarios × launch year-2050 × age × sex
 > - `data_interim/launch_population.parquet` — launch-year age × sex, 62 counties, per-row provenance
 > - `data_interim/launch_components.parquet` — births, deaths, migration by county and year through the launch year, each value observed / controlled / estimated (`feat/component-fill`)
-> - `data_interim/county_forecasts_components.parquet` — domestic/international component scenarios (Batch 4b)
+> - `data_interim/international_migration_history.parquet` — net international migration per county and year, 2001-2025, plus the US
+> - `data_interim/international_migration_assumptions.parquet` — international migrants assumed per county, year, scenario
+> - `data_interim/county_forecasts_sensitivity.parquet` — county totals with one assumption changed at a time
 > - `data_interim/town_forecasts.parquet`   — 17 Washington towns × 3 scenarios × 6 yrs (2025-2050) × age-band × sex (v4: launch from published town totals + structure blend + CCR/CWR shrinkage + IPF)
 > - `data_interim/town_launch_population.parquet` — town launch-year age-band × sex with per-row provenance
 > - `data_final/*` — clean CSV + parquet exports for downstream use
@@ -569,14 +592,17 @@ Copy-paste into a new session to continue:
 > - `CENSUS_API_KEY` is set in `~/.profile` and in `.claude/settings.local.json` (env); ACS responses are cached under `data_raw/acs/<year>/`.
 > - The legacy R/Quarto project was deleted in Phase 5; `docs/r_reference/` retains its prose for reference only.
 >
-> **What I want to do this session:** [fill in]. Current live thread (2026-11-30):
+> **What I want to do this session:** [fill in]. Current live thread (2026-12-02):
 > county and towns both launch from 2025 with footing and provenance, and
 > county components of change are filled and labeled through the launch year.
-> The county back-test (Notebook 14, 2026-12-01; check whether its pull request
-> merged) found a 5-year migration window too short: a 20-year pooled window
-> gives Washington 50,019 in 2050 against the production baseline's 54,224.
-> Next: I decide the baseline window; then implement it in Notebooks 07-09, and
-> calibrate deaths (issue #29). Still open from 2026-05-29: a **new approach to the
+> The county back-test (Notebook 14, merged 2026-12-02) found a 5-year migration
+> window too short. On 2026-12-02 the forecast moved to 20-year domestic rates
+> plus a stated level of international migration (`feat/migration-window`).
+> I confirmed the scenario definitions, the international path after 2035, and
+> the county-share years. Still open: whether to delete the unused Batch 4b
+> decomposition code, and the follow-ups in issue #36 (back-test the split;
+> revisit the 321,000 level when Vintage 2026 arrives in spring 2027; Whitehall).
+> Next: calibrate deaths (issue #29). Still open from 2026-05-29: a **new approach to the
 > town forecasts**. For
 > new analyses, add a new notebook (`notebooks/NN_<name>.ipynb` + companion
 > `_build_NN_*.py`) rather than modifying existing ones; cut a `feat/<descriptive>`

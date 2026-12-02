@@ -233,25 +233,86 @@ data.ny.gov `55zc-sp6m`).
 
 ### `net_migration_rates.parquet` (Notebook 07) — NET_MIGRATION_RATES_COLUMNS
 
-Rates are measured on the population without state prisoners. `notes`
-says so for every county that has had a state prison.
-
-Per-source-age net migration rates by the residual method.
+**Domestic** migration rates by the residual method, pooled over the 20
+year-pairs before the launch year, measured on the population without
+state prisoners and after taking international migrants out. `notes`
+says so on every row.
 
 | Column          | Type            | Description |
 |-----------------|-----------------|-------------|
 | `geoid`         | string          | 5-char FIPS |
 | `geography`     | string          | Name |
-| `year_basis`    | string          | Description of year-pairs averaged (e.g., `"avg of 4 pairs: 2020-2021,2021-2022,2022-2023,2023-2024"`) |
+| `year_basis`    | string          | The year-pairs pooled (e.g., `"pooled over 20 pairs, 2005-2006 through 2024-2025"`) |
 | `sex`           | string          | `M` / `F` |
 | `band_type`     | string          | `closed` / `boundary` |
 | `age`           | Int64           | Destination age (x+1 for closed, ω for boundary) |
 | `source_age`    | Int64           | Source age (x for closed; ω-1 for boundary) |
-| `m_rate`        | nullable Float64 | Net migration per source-age person (can be ±, often noisy) |
-| `n_year_pairs`  | Int64           | Number of year-pairs averaged |
-| `notes`         | string          |             |
+| `m_rate`        | nullable Float64 | Net domestic migrants per person of the source age, per year (can be ±) |
+| `n_year_pairs`  | Int64           | Number of year-pairs pooled |
+| `notes`         | string          | What was removed before measuring |
 
 Coverage: 10,540 rows (62 counties × 2 sexes × 85 ages).
+
+### `net_migration_rates_alternatives.parquet` (Notebook 07)
+
+Same columns plus `variant`, for comparison only:
+`previous_window_total` (the five-year average rates used until
+2026-12-02, international left in) and `window_total` (the 20-year
+pooled rates with international left in). 21,080 rows.
+
+### `international_migration_history.parquet` (Notebook 07) — INTERNATIONAL_HISTORY_COLUMNS
+
+Net international migration per year ending July 1, 2001 through the
+launch year, for every NY county, every state, and the US (`geoid`
+`US`, the sum of the state rows).
+
+| Column | Type | Description |
+|---|---|---|
+| `geoid`, `geography` | string | County or state FIPS and name; `US` for the national total |
+| `year` | int | Year ending July 1 |
+| `international_mig` | float | Net international migrants |
+| `value_status` | string | `observed` (published) or `estimated` (2010: April-June value plus 0.75 of the 2009 value) |
+| `method` | string | How the value was obtained |
+| `source`, `vintage`, `notes` | string | `census_pep`; `v2009`, `v2020`, or `v2025`; the arithmetic for estimated rows |
+
+### `international_age_pattern.parquet` (Notebook 07) — AGE_PATTERN_COLUMNS
+
+Share of net international migrants in each sex and single year of age
+(0 to 85+), national, from the Census Bureau's 2023 National Population
+Projections, projection years 2026-2035. Columns: `sex`, `age`, `share`
+(sums to 1; negative at some older ages), `source`, `vintage`, `notes`.
+172 rows.
+
+### `migration_by_year.parquet` (Notebook 07) — RESIDUAL_BY_YEAR_COLUMNS
+
+Implied migrants per county and year over the 20-year window.
+
+| Column | Type | Description |
+|---|---|---|
+| `geoid`, `geography` | string | County |
+| `year` | int | End year of the year-pair |
+| `start_population` | float | Household population at the start of the pair |
+| `net_migrants` | float | Residual: end population minus survivors, ages 1 and over |
+| `international_migrants` | float | Published county total spread by the national age pattern, ages 1 and over |
+| `domestic_migrants` | float | `net_migrants` minus `international_migrants` |
+
+### `international_migration_assumptions.parquet` (Notebook 08)
+
+Net international migration the forecast assumes, per cohort county,
+forecast year, and scenario. Columns: `geoid`, `geography`, `year`,
+`scenario`, `international_mig` (people), `national_nim` (the US level
+assumed), `share` (the county's share of the US total), `share_years`,
+`source`, `vintage`, `notes` (the national path in words). 450 rows.
+
+### `county_forecasts_sensitivity.parquet` (Notebook 08)
+
+Total population per cohort county and year with one assumption changed
+from the baseline. Columns: `geoid`, `geography`, `year`, `variant`,
+`population`. Variants: `baseline`; the previous method; the 20-year
+window with international left in; three international paths; domestic
+worst and best five years; fertility 15% lower and higher. Replaces
+`county_forecasts_components.parquet`, which the pipeline no longer
+writes.
 
 ### `county_forecasts.parquet` (Notebook 08) — PROJECTION_COLUMNS
 
@@ -439,6 +500,11 @@ CSV copies of the two town launch parquets described under
 CSV copies of the four launch parquets described under `data_interim/`.
 `launch_summary.csv` covers all 62 NY counties; the other three cover
 Washington and the five validation counties.
+
+### `international_migration_assumptions.csv`, `county_forecast_sensitivity.csv`
+
+CSV copies of `international_migration_assumptions.parquet` and
+`county_forecasts_sensitivity.parquet` (see above).
 
 ### `washington_history.csv`
 

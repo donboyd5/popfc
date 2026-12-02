@@ -121,74 +121,74 @@ for closed bands and an open band at the top):
 
 The cohort-component method (CCM) is the textbook approach to demographic
 forecasting. It projects a population forward one year at a time by
-applying three transitions to each age × sex cell:
+applying four transitions to each age × sex cell:
 
 1. **Survival** — most of P(x, t) survives to become P(x+1, t+1), at a
    rate S(x) from the life table.
-2. **Net migration** — the surviving population is adjusted up or down
-   by a net migration rate, m(x, sex), expressed per source-age person.
+2. **Domestic migration** — a net rate m(x, sex) per person of the
+   starting age, added to survival.
 3. **Births** — for newborns (P(0, t+1)), we compute total births in the
    year from women in P(x, t) weighted by ASFR(x), then split by the
    sex-ratio at birth (we use 1.05 male per female).
+4. **International migration** — a number of people I(x, t+1) by sex
+   and age, added after the other three steps. The number is an
+   assumption we state, not a rate (see "International migration — a
+   stated number of people" below).
 
 The recurrence for closed bands:
 
-> P(x+1, t+1) = P(x, t) × S(x) × (1 + m(x))
+> P(x+1, t+1) = P(x, t) × [S(x) + m(x)] + I(x+1, t+1)
 
 For the open band:
 
-> P(ω, t+1) = [P(ω-1, t) + P(ω, t)] × S(ω) × (1 + m(ω))
+> P(ω, t+1) = [P(ω-1, t) + P(ω, t)] × [S(ω) + m(ω)] + I(ω, t+1)
+
+A cell cannot fall below zero: if assumed net emigration exceeds the
+people in a cell, the engine sets the cell to zero.
 
 Implementation: `popfc.models.cohort_component.project_one_county`. The
 engine is county-agnostic — you pass in the survival schedule, ASFR
-schedule, and net-migration rate vector, plus a base-year P(x, sex)
-pyramid, and it iterates from a base year to an end year.
+schedule, and domestic migration rates, plus a base-year P(x, sex)
+pyramid and (optionally) international migrants by year, sex, and age,
+and it iterates from a base year to an end year.
 
-**Scenario knobs.** The engine accepts three scalar knobs:
+**Scenario knobs.** The engine accepts three scalar knobs and one table:
 
 - `asfr_multiplier` — uniform multiplier on ASFR. Baseline uses 1.0; low
-  uses 0.85 (≈ −15% TFR); high uses 1.15. Fertility is always positive
-  so a multiplier is well-defined.
-- `net_mig_multiplier` — uniform multiplier on the per-(age, sex)
-  migration rate vector. Kept for "amplify-the-shape" experiments;
-  rarely the right tool when net migration is signed (positive at some
-  ages, negative at others — a multiplier amplifies both, which usually
-  isn't what's intended).
-- `net_mig_delta` — additive shift to every per-(age, sex) migration
-  rate. **This is the preferred way to encode scenarios.** The effective
-  rate becomes `m(x, sex) × multiplier + delta`. The shape is preserved
-  (kids still move in more than working age, etc.); only the *level*
-  shifts.
+  uses 0.85 (≈ −15% TFR); high uses 1.15.
+- `net_mig_multiplier` — uniform multiplier on the migration rates.
+  Rarely the right tool: rates are positive at some ages and negative
+  at others, and a multiplier amplifies both.
+- `net_mig_delta` — a number added to every migration rate. The age
+  pattern stays; only the level shifts. The scenarios use this.
+- `international` — the people to add each year. Each scenario passes
+  its own table.
 
-**Historical-reference scenarios.** Starting with Batch 3 of the post-
-V2025-refresh review, scenarios are anchored to **each county's own
-observed migration experience**, not arbitrary multipliers. We compute
-`historical_reference_periods()` (in `popfc.models.migration`) which
-returns, per county, three rolling 5-year-window summaries of net
-migration (PEP `net_mig` / mid-year pop):
+**The three scenarios (since 2026-12-02).** Each scenario sets
+fertility, domestic migration, and international migration together.
 
-- **current**: the most recent complete 5-year window
-- **best**: the window with the highest (most positive / least negative) average
-- **worst**: the window with the lowest average
+| Scenario | Fertility | Domestic migration | National net international migration |
+|---|---|---|---|
+| low | 15% lower | the county's worst five-year stretch of the last 20 years | none |
+| baseline | as measured | the 20-year average | 321,000 a year for 2026-2035, then a straight line over five years to the Census Bureau's 2023 projection (about 910,000 in 2040) |
+| high | 15% higher | the county's best five-year stretch of the last 20 years | the Census Bureau's 2023 projection from 2026 (about 865,000 rising to 940,000) |
 
-Scenarios are then:
+`popfc.models.migration.migration_reference_windows` finds the
+stretches: for each county it takes the domestic migrants implied in
+each of the 20 years (Notebook 07 §3a), averages every run of five
+consecutive years as a rate on the starting population, and reports the
+lowest, the highest, and the 20-year average. The low and high
+scenarios set `net_mig_delta` to the difference from the 20-year
+average, so every age's rate moves by the same amount.
 
-- baseline = current rate (`net_mig_delta = 0`)
-- high = if migration matched the *best* observed window
-  (`net_mig_delta = best_rate − current_rate`)
-- low = if migration matched the *worst* observed window
-  (`net_mig_delta = worst_rate − current_rate`)
+For Washington County (people a year on the 2025 household population):
+20-year average −68; worst stretch −212 (2012-2016); best stretch +105
+(2006-2010).
 
-For Washington (cohort baseline as of the 2026-05-26 refresh):
-- current (2021-2025): -0.20%/yr
-- best (2018-2022, brief recovery): -0.05%/yr (close to balanced)
-- worst (2013-2017): -0.41%/yr
-
-The resulting low/high scenario range widens by ~5× compared with the
-old multiplicative approach (~8,300 persons spread at 2050 vs ~1,700)
-*and* the numbers are interpretable: "what if Washington had its worst
-observed 5-year migration window from now to 2050?" "What if it matched
-its best?" These are grounded counterfactuals.
+The low and high scenarios move all three assumptions the same
+direction, so they bound the forecast more widely than any one
+assumption does. Notebook 08 §5c changes one assumption at a time to
+show which matters most.
 
 ### Launch year and launch population — latest published total, with provenance
 
@@ -448,39 +448,108 @@ difference between two methods is not evidence. It cannot score a
 window longer than 20 years or a horizon beyond 15 years for the longer
 windows.
 
-### Net migration via the residual method
+### Domestic migration via the residual method, 20-year window
 
-Direct measurement of county net migration would require census-style
-in-out questionnaires every year. Instead, we use the **residual method**:
+No source counts county migration by age. We measure it by the
+**residual method**: what is left of a cohort's change after deaths.
 
-1. Take the population pyramid at year `t`: P(x, sex, t)
-2. Apply the year's survival rates: project an *expected* pyramid one
-   year later — `expected_P(x+1, sex, t+1) = P(x, sex, t) × S(x, sex)`
-3. Observe the actual pyramid one year later: `observed_P(x+1, sex, t+1)`
-4. The difference, divided by the source population, gives an implied
-   per-source-age migration rate:
+1. Take the population by sex and single year of age at year `t`.
+2. One year later, find the same cohort (one year older).
+3. Take out the international migrants who arrived in that cohort
+   during the year (next section).
+4. The cohort's ratio, minus the survival rate, is the domestic
+   migration rate.
 
-   > m(x, sex) = [observed_P(x+1, sex, t+1) − expected_P(x+1, sex, t+1)]
-   >             / P(x, sex, t)
+We pool 20 year-pairs, the **migration window**. For a launch in 2025
+the pairs run 2005-06 through 2024-25:
 
-This rate captures everything not explained by survival aging: net
-migration, but also any data noise in either pyramid.
+> m(x, sex) = Σ_t [P(x+1, t+1) − I(x+1, t+1)] / Σ_t P(x, t) − S(x, sex)
 
-To reduce noise, we **average over multiple year-pairs**. The current
-pipeline uses 4 pairs: 2020-21, 2021-22, 2022-23, 2023-24 — every
-overlapping pair available since the 2020 census base.
+The sums run over the 20 pairs. Pooling divides summed end populations
+by summed start populations; it does not average 20 yearly ratios, so a
+year with few people in a cell cannot dominate.
 
-**What the residual method can and can't do:**
-- *Can*: produce a per-cohort net rate that captures the joint effect of
-  domestic, international, and within-county movement.
-- *Can't*: tell you what *kind* of migration each rate represents. The
-  separate domestic vs international flows are published by PEP at the
-  *county-level annual* level but not by age × sex.
-- *Can't (at town level)*: the residual method requires age × sex pop
-  in successive years. PEP doesn't publish that sub-county. ACS gives
-  it but only as 5-year averages, which smear the year-over-year signal.
+**Why 20 years.** The back-test (Notebook 14) found a five-year window
+the least accurate of four at a ten-year horizon, with 15 and 20 years
+best. Until 2026-12-02 the forecast used five pairs (2020-21 through
+2024-25) because the Census single-year-of-age file starts in 2020;
+the 1990-2025 history built for the back-test
+(`county_agesex_history.parquet`) removed that limit.
 
-Implementation: `popfc.models.migration.build_net_migration_rates`.
+**Population measured.** The household population: state prisoners are
+set aside first (see "Special populations"). DOCCS counts start in
+2008; Notebook 07 holds the 2005-2007 prison population at the 2008
+count.
+
+**What the rate contains besides domestic migration.**
+
+- Local mortality that differs from the survival schedule used (NY
+  State). The forecast applies a county's rates with the same schedule
+  for most counties, so the difference carries through; Washington's
+  forecast uses a Washington-adjusted schedule, a small inconsistency.
+- Errors in the population estimates, including the 2010-2019
+  single-year ages that Notebook 14 fits to the intercensal age groups.
+- Errors in the international figures: the county totals are the
+  Census Bureau's allocation of a national estimate, and the age
+  pattern is national.
+
+Implementation: `popfc.models.migration.build_windowed_migration_rates`
+(rates), `residual_migration_by_year` (people per year, split domestic
+and international), `migration_reference_windows` (scenario stretches).
+Notebook 07 also saves two alternatives for comparison
+(`net_migration_rates_alternatives.parquet`): the previous five-year
+rates and the 20-year rates with international migration left in.
+
+### International migration — a stated number of people
+
+**Why it is separate.** National policy can change international
+migration several-fold within a year or two: the Census Bureau
+estimates 2.7 million net for the year ending July 2024, 1.26 million
+for 2025, and projects about 321,000 for 2026. A rate averaged over any
+window would carry the wrong level forward. So the forecast states the
+level as an assumption, and a reader can change it.
+
+**History** (`popfc.models.international.build_international_history`,
+Notebook 07 §2). Net international migration per county and year, from
+the Census Bureau's components of change, one vintage per stretch of
+years, plus the US total (the sum of the 51 state rows):
+
+| Years | Source |
+|---|---|
+| 2001-2009 | Vintage 2009 (`co-est2009-alldata.csv`) |
+| 2010 | estimated: the published April-June 2010 value plus 0.75 of the 2009 value |
+| 2011-2020 | Vintage 2020 |
+| 2021-2025 | Vintage 2025 |
+
+The first year of each vintage covers April to June only, so we never
+use it as a full year. Every row carries `value_status` (`observed` or
+`estimated`), `method`, `source`, and `vintage`.
+
+**Age and sex.** The Census Bureau publishes no age detail for county
+international migration. We use the national pattern from the Census
+Bureau's 2023 National Population Projections (`np2023_d4_mid.csv`),
+projection years 2026-2035: 46% male; 31% under 18, 23% aged 18-24,
+35% aged 25-34, 13% aged 35-44, 3% aged 45-64, and −5% aged 65 and over
+(more older people leave than arrive).
+
+**Forecast.** County migrants per year = national level × the county's
+share of the national total. The share is the county's sum over
+2011 through the launch year divided by the US sum
+(`international_share`). `national_nim_path` builds the national level:
+a level held for a number of years, then a straight line to a long-run
+series. The baseline holds 321,000 for ten years and reaches the Census
+Bureau's 2023 projection five years later.
+
+For Washington County the baseline is 11 people a year for 2026-2035
+and about 30 a year from 2040; the high scenario is about 29 a year
+throughout; the low is zero. For comparison the published figures are
+4 to 21 a year for 2001-2019, then 98, 162, and 130 for 2023-2025.
+
+**Limits.** The share assumes the county receives the same fraction of
+national migration it did over 2011-2025; Washington's share was about
+three times higher in 2023-2025 than before. The 321,000 is a Census
+Bureau projection made in January 2026, not an estimate. Other
+forecasters put 2026 between a net loss and a small gain.
 
 ### Migration decomposition — domestic vs international, what we can see
 
@@ -517,77 +586,18 @@ when the *net* is small.
   requires either symmetric assumptions or an external data source
   (state-level migration profiles, IRS state-by-age data, etc.).
 
-**Engine extension — now implemented (Batch 4b).** The decomposition
-runs as a three-input combination:
-
-1. **Per-cell `m_total(g, s, a)`** from the residual method
-   (`build_net_migration_rates`, unchanged from Phase 3).
-2. **County-aggregate signed share** from PEP V2025:
-   `p_dom_county(g) = sum_y dom_mig(g, y) / (sum_y dom_mig(g, y) + sum_y int_mig(g, y))`
-   over the most recent 6 years (2019-2024). The "signed" qualifier
-   matters — when a county's two components have opposite signs and
-   the net is small (Essex `+6 = −26 + +32`), p_dom can land far
-   outside [0, 1]. Washington's p_dom is +1.60; Columbia's is +13.74;
-   Suffolk's is −7.84.
-3. **State-aggregate age shape** from ACS B07001 5-year 2019-2023:
-   per age band, `f_dom(a) = (different-county-same-state +
-   different-state) / (...same state + different state + abroad)`.
-   Intra-county moves are excluded (they don't change county-level
-   net migration). For NY-state aggregate, f_dom varies modestly —
-   0.81 at age 5-17 (kids are slightly more often from international
-   families) up to 0.91 at age 18-19 (college moves are
-   overwhelmingly domestic).
-
-The decomposition is exact at the cell level:
-`m_dom(g, s, a) + m_int(g, s, a) = m_total(g, s, a)` always, regardless
-of `p_dom_county` magnitude or sign. The per-cell effective domestic
-factor is:
-
-```
-p_dom_eff(g, a) = p_dom_county(g) + (f_dom(a) - f_dom_mean) × tilt_factor
-m_dom(g, s, a)  = m_total(g, s, a) × p_dom_eff(g, a)
-m_int(g, s, a)  = m_total(g, s, a) × (1 - p_dom_eff(g, a))
-```
-
-with `tilt_factor` defaulting to 1.0 (full age tilt). Setting
-`tilt_factor=0` recovers the simpler degenerate-at-age-level
-decomposition (Tier 1) where every cell uses the same county-level
-share.
-
-**Engine scenarios**. `project_one_county()` accepts the components
-frame and per-component multipliers. Effective rate:
-
-```
-m_eff(s, a) = m_dom(s, a) × dom_mult + m_int(s, a) × int_mult + delta
-```
-
-Baseline invariance: when both multipliers equal 1.0 and `delta=0`,
-the engine output is bit-identical to the legacy single-rate path
-(verified to floating-point precision). Component-mode projections
-get vintage tag `engine_v3_...`; legacy total-mode tags remain
-`engine_v2_...`.
-
-**Stability flag.** Counties with `|p_dom_county| > 5` (8 of 62: Erie,
-Niagara, Richmond, Rockland, Suffolk, Wayne, Westchester, Columbia)
-carry a `p_dom_unstable` note. These counties have components that
-roughly cancel — their net is small relative to component magnitudes,
-so a 50% reduction in one component can flip the sign of their net
-migration. Scenario results for these counties should be interpreted
-carefully.
-
-**Example — Washington 2050 baseline:**
-
-| Scenario | 2050 pop | Δ vs baseline |
-|---|---|---|
-| baseline / comp_baseline | 47,991 | — |
-| comp_low_int (international × 0.5) | 46,710 | −1,281 |
-| comp_low_dom (domestic × 0.5) | 50,674 | +2,683 |
-
-The asymmetry reflects Washington's component pattern: domestic is
-larger in magnitude (-135/yr) and international smaller (+51/yr), so
-the same proportional cut has a bigger absolute effect on domestic.
-The signs are coherent: cutting international inflow shrinks the
-population; cutting domestic out-migration grows it.
+**The Batch 4b decomposition is superseded (2026-12-02).** From May
+2026 the project split the single residual rate into domestic and
+international *rates* (`decompose_net_migration`, a county share from
+the Census components and an age tilt from ACS B07001) and ran
+component scenarios in Notebook 08. The split described above replaces
+it: international migration is now a number of people, not a rate, and
+the domestic rate is measured after taking those people out. The
+notebooks no longer call the Batch 4b code or write
+`net_migration_components.parquet` and
+`county_forecasts_components.parquet`. The functions remain in
+`popfc.models.migration` and the engine. `docs/changelog.md`
+(2026-05, Batch 4b) records how the old method worked.
 
 ### USALEEP-based county mortality differentials (diagnostic only)
 
@@ -872,6 +882,8 @@ For full coverage details see `docs/data_dictionary.md`. Briefly:
 | NYSDOH Vital | County births by mother's age (2008+); county deaths by age group (2003+); Socrata API | Annual, lagging (births ~6mo, deaths ~24mo) | Cross-source audit vs PEP births/deaths in Notebook 02 — surfaces PEP coverage gaps (e.g., V2020 partial-year transition rows) |
 | ACS 5-year | Detailed county + MCD tables | Annual (current: 2020-2024) | Town age × sex (HP base); migration profiles (B07001, B06001) |
 | Cornell PAD | NY county projections (pre-pandemic) | Static | Benchmark for the engine's county forecasts |
+| Census PEP Vintage 2009 | County components of change, 2000-2009 | Static | Net international migration history before 2010 |
+| Census 2023 National Projections | National net international migration by sex and single year of age, 2023-2100 | About every five years | Age and sex pattern of international migrants; long-run national level |
 
 ### Town historical data + rural-growth analysis (Batch 5)
 
@@ -974,9 +986,9 @@ We chose certain methodological branches and not others. For the record:
 | Hamilton-Perry for towns | Town-level CCM (data not available), regression with rural-classifier covariates |
 | Residual-method migration (county) | Direct measurement (not available), gravity models |
 | National-pattern + local-level ASFR | Per-county per-age ASFR estimation (too noisy at county scale) |
-| Single net migration rate per (age, sex) | Separate domestic + international rates (planned — Batch 4) |
+| Domestic migration rate per (age, sex) over a 20-year window; international migration as a stated number of people | One net rate over five years (used until 2026-12-02); separate domestic and international rates (Batch 4b, superseded) |
 | Pro-rata constraint (town → county) | IPF (matches marginals; planned future refinement) |
-| Historical-reference scenarios (additive `net_mig_delta`) | Scalar multipliers (kept for back-compat; deprecated for migration) |
+| Scenarios from each county's best and worst five-year stretch (additive `net_mig_delta`) and a stated national level of international migration | Scalar multipliers (kept for back-compat; deprecated for migration) |
 
 ---
 
@@ -984,7 +996,7 @@ We chose certain methodological branches and not others. For the record:
 
 - `notebooks/05_fertility.ipynb` — ASFR construction in action
 - `notebooks/06_mortality.ipynb` — survival rate construction
-- `notebooks/07_migration.ipynb` — residual method walk-through
+- `notebooks/07_migration.ipynb` — domestic rates over 20 years; international migration history
 - `notebooks/08_county_forecast.ipynb` — CCM engine integration
 - `notebooks/09_town_forecast.ipynb` — Hamilton-Perry walk-through
 - Preston, S. H., Heuveline, P., & Guillot, M. (2001). *Demography:

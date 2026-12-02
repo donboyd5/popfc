@@ -11,7 +11,7 @@ the substantive changes. Entries are newest first.
 
 ---
 
-## 2026-12-02 — `feat/migration-window` (pull request open, not merged)
+## 2026-12-02 — `feat/migration-window` (merged 2026-12-02, pull requests #34 and #35)
 
 **Changes the production forecast.** Migration now has two parts:
 domestic migration as rates measured over 20 years, and international
@@ -47,7 +47,8 @@ prison count is held at the 2008 DOCCS count).
   over 2011-2025. The engine adds the people after aging
   (`project_one_county(..., international=...)`).
 
-**Scenarios** (defaults; the user has not yet settled them):
+**Scenarios** (the user confirmed these on 2026-12-02, along with the
+international path after 2035 and the 2011-2025 share years):
 
 | Scenario | Fertility | Domestic migration | US net international migration |
 |---|---|---|---|
@@ -101,7 +102,9 @@ the county in every year and scenario. Baseline 2025 to 2050: 16 towns
 fall between 8% (Fort Edward) and 26% (Easton); Whitehall rises 10%
 against a flat history, which comes from the town model's cohort
 ratios for Whitehall and predates this change. Notebook 09 §5a is a new
-chart of every town with history joined to forecast.
+chart of every town with history joined to forecast. Notebook 08 §4c is
+a new chart of the six counties indexed to 2025 = 100 on one scale
+(`notebooks/figures/forecast_cohort_counties_indexed.png`).
 
 **Things a reader should know.**
 
@@ -128,8 +131,9 @@ Flows now carry year t+1.
 **No longer used.** Notebooks 07 and 08 do not call the Batch 4b rate
 decomposition (`decompose_net_migration`, the engine's component mode)
 or write `net_migration_components.parquet` and
-`county_forecasts_components.parquet`. The code and its tests remain
-pending the user's decision.
+`county_forecasts_components.parquet`. The code and its tests remain;
+whether to delete them is an open question for the user. Follow-ups
+are in issue #36.
 
 **New files.** `popfc.models.international`,
 `popfc.data.census_projections`, `load_pep_2000_2009_components`;

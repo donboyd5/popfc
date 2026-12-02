@@ -146,8 +146,8 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
   production baseline's 54,224 (−8.6%). **Production is unchanged; the
   window is the user's decision** (recommendation on file: 20 years,
   pooled). **279 tests pass.**
-- **Done 2026-12-02 on `feat/migration-window` (pull request open; not
-  merged):** the user chose to act on the back-test, with one concern:
+- **Done 2026-12-02 on `feat/migration-window` (merged 2026-12-02, pull
+  requests #34 and #35):** the user chose to act on the back-test, with one concern:
   for **international** migration the recent past (the 2025-2026 policy
   changes) says more about the next ten years than a long average.
   Migration now has two parts. **Domestic**: rates pooled over the 20
@@ -159,10 +159,10 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
   for 2026-2035 (Census Bureau, January 2026), then a straight line to
   the Census 2023 projection by 2040. **Washington baseline 2050 is
   50,209 (−15.4%; was 54,224)**; low 44,986, high 56,203. Towns rerun
-  and sum to the county. **295 tests pass.** **Awaiting the user's
-  decisions:** the low and high scenario definitions, the international
-  path after 2035, the share years, and whether to delete the unused
-  Batch 4b decomposition code. Details: `docs/changelog.md`,
+  and sum to the county. **295 tests pass.** The user confirmed the
+  scenario definitions, the international path after 2035, and the
+  share years on 2026-12-02. **Still open:** whether to delete the
+  unused Batch 4b decomposition code; follow-ups in issue #36. Details: `docs/changelog.md`,
   `docs/methodology.md` §"Domestic migration via the residual method"
   and §"International migration".
 - **Open issues:** #28 (the CCR cap floors survival at the oldest
@@ -552,13 +552,11 @@ Copy-paste into a new session to continue:
 > **towns** launch from the published 2025 town totals and run to 2050. The
 > forecast sets the **state prison population** aside before measuring
 > migration and holds it at its launch-year level (county and Fort Ann).
-> All of that is on `main`. **Migration has two parts (branch
-> `feat/migration-window`, 2026-12-02; check whether its pull requests
-> merged):** domestic migration is a rate by age and sex pooled over the 20
+> **Migration has two parts (merged 2026-12-02, pull requests #34 and #35):** domestic migration is a rate by age and sex pooled over the 20
 > years before launch; international migration is a stated number of people a
 > year (national level × county share). Washington baseline 2050 is **50,209**
 > (−15.4% from 59,353 in 2025; it was 54,224 with one net rate over 2020-2025).
-> **295 tests pass**.
+> All of this is on `main`. **295 tests pass**.
 >
 > **Where to find current state:** `docs/changelog.md` is the canonical
 > "what we did recently" record (newest first) — read it for the latest
@@ -600,10 +598,11 @@ Copy-paste into a new session to continue:
 > The county back-test (Notebook 14, merged 2026-12-02) found a 5-year migration
 > window too short. On 2026-12-02 the forecast moved to 20-year domestic rates
 > plus a stated level of international migration (`feat/migration-window`).
-> Decisions I still owe: the low and high scenario definitions, the
-> international path after 2035, the county-share years, and whether to delete
-> the unused Batch 4b decomposition code. Next after that: calibrate deaths
-> (issue #29). Still open from 2026-05-29: a **new approach to the
+> I confirmed the scenario definitions, the international path after 2035, and
+> the county-share years. Still open: whether to delete the unused Batch 4b
+> decomposition code, and the follow-ups in issue #36 (back-test the split;
+> revisit the 321,000 level when Vintage 2026 arrives in spring 2027; Whitehall).
+> Next: calibrate deaths (issue #29). Still open from 2026-05-29: a **new approach to the
 > town forecasts**. For
 > new analyses, add a new notebook (`notebooks/NN_<name>.ipynb` + companion
 > `_build_NN_*.py`) rather than modifying existing ones; cut a `feat/<descriptive>`

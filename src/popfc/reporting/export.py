@@ -24,6 +24,7 @@ Outputs written by `write_final_exports()`:
 | `launch_component_coverage.csv`   | latest published year per component of change (cohort) |
 | `international_migration_assumptions.csv` | net international migration assumed per county, year, and scenario, with the national level and county share behind it (cohort) |
 | `county_forecast_sensitivity.csv` | county totals by year with one assumption changed at a time (cohort) |
+| `mortality_calibration.csv`       | each county's death rates relative to the state schedule, and the published deaths behind them (all 62 NY counties) |
 
 Counties exported: Washington plus the 5 validation-cohort counties.
 """
@@ -228,6 +229,14 @@ def write_county_forecast_sensitivity(out_dir: Path) -> Path:
     return path
 
 
+def write_mortality_calibration(out_dir: Path) -> Path:
+    """Scale applied to the state survival schedule per county, with the deaths behind it."""
+    src = pd.read_parquet(DATA_INTERIM / "mortality_calibration.parquet")
+    path = out_dir / "mortality_calibration.csv"
+    src.to_csv(path, index=False)
+    return path
+
+
 def write_final_exports(out_dir: Path | None = None) -> dict[str, Path]:
     """Run every export and return a dict of {name: path}."""
     out_dir = _ensure_dir(Path(out_dir) if out_dir is not None else DATA_FINAL)
@@ -247,4 +256,5 @@ def write_final_exports(out_dir: Path | None = None) -> dict[str, Path]:
         "launch_component_coverage":   write_launch_component_coverage(out_dir),
         "international_assumptions":   write_international_assumptions(out_dir),
         "county_forecast_sensitivity": write_county_forecast_sensitivity(out_dir),
+        "mortality_calibration":       write_mortality_calibration(out_dir),
     }

@@ -42,6 +42,8 @@ All produced by earlier Phase-3 notebooks:
 |-------------------------------------|---------------|
 | `data_interim/survival_rates.parquet`        | 06 |
 | `data_interim/asfr.parquet`                  | 05 |
+| `data_interim/survival_rates_county.parquet` (survival scaled to each county's deaths) | 07 |
+| `data_interim/mortality_calibration.parquet` | 07 |
 | `data_interim/net_migration_rates.parquet` (domestic rates) | 07 |
 | `data_interim/migration_by_year.parquet`     | 07 |
 | `data_interim/international_migration_history.parquet` | 07 |
@@ -52,9 +54,10 @@ All produced by earlier Phase-3 notebooks:
 | `data_interim/county_components.parquet` (component coverage) | 02 |
 | `data_raw/cornell/padprojections115.xls` (benchmark) | Cornell |
 
-Survival is NCHS NY State 2022 (rebanded to top-code 85), with the
-USALEEP-adjusted schedule for Washington. ASFR is the county-specific
-schedule scaled to launch-year births.
+Survival is the NCHS NY State 2022 schedule (rebanded to top-code 85)
+scaled so each county's implied deaths equal its published deaths of the
+last three years (Notebook 07 §2b). ASFR is the county-specific schedule
+scaled to launch-year births. Both start the forecast at today's level.
 
 ## Migration in two parts
 
@@ -180,8 +183,16 @@ INTL_SHARE_FIRST_YEAR = 2011  # county share = county sum / US sum, this year th
     code("""
 lt = pd.read_parquet(DATA_INTERIM / "life_tables.parquet")
 nvsr = lt[lt["source"] == "nchs_nvsr"]
-survival = survival_rates_from_life_table(nvsr, top_code_age=TOP_CODE_AGE)
-print(f"survival rates rows: {len(survival):,}")
+survival_state = survival_rates_from_life_table(nvsr, top_code_age=TOP_CODE_AGE)
+survival = pd.read_parquet(DATA_INTERIM / "survival_rates_county.parquet")
+mortality_cal = pd.read_parquet(DATA_INTERIM / "mortality_calibration.parquet")
+print(f"survival rates rows: {len(survival):,}; one schedule per county ({survival['geoid'].nunique()} counties)")
+print("  " + survival.loc[survival["geoid"] == WASHINGTON, "notes"].iloc[0])
+
+
+# The schedules the forecast used before the deaths calibration.
+def previous_survival_geoid(geoid: str) -> str:
+    return "36115" if geoid == WASHINGTON else "36000"
 
 asfr_all = pd.read_parquet(DATA_INTERIM / "asfr.parquet")
 print(f"asfr rows: {len(asfr_all):,}; latest year: {asfr_all['year'].max()}")
@@ -225,7 +236,7 @@ print(f"launch year (latest published county total): {BASE_YEAR}")
 
 ager = make_engine_ager(
     survival, asfr_all, net_mig,
-    survival_geoid_for=lambda g: "36115" if g == WASHINGTON else "36000",
+    survival_geoid_for=lambda g: g,
     top_code_age=TOP_CODE_AGE,
     international=intl_history_by_age,
 )
@@ -629,7 +640,7 @@ for geoid, name in COHORT.items():
             base, BASE_YEAR, END_YEAR,
             survival=survival, asfr=asfr_c, net_mig=net_mig,
             geoid=geoid, geography=name,
-            survival_geoid=("36115" if geoid == WASHINGTON else "36000"),
+            survival_geoid=geoid,
             net_mig_geoid=geoid,
             top_code_age=TOP_CODE_AGE,
             international=intl_by_age[scenario_name],
@@ -770,6 +781,8 @@ comparing counties: how far each has moved since 2005 and how far each
 scenario takes it by 2050.
 """),
     code("""
+from matplotlib.ticker import MultipleLocator
+
 base_pop = totals[(totals["scenario"] == "baseline") & (totals["year"] == BASE_YEAR)].set_index("geoid")["population"].astype(float)
 
 fig, axes = plt.subplots(2, 3, figsize=(15, 8), sharex=True, sharey=True)
@@ -791,7 +804,9 @@ for ax, (geoid, name) in zip(axes, COHORT.items()):
     ax.axvspan(SPECULATIVE_AFTER, 2050, color="grey", alpha=0.06, zorder=0)
     ax.axvline(SPECULATIVE_AFTER, color="grey", linestyle=":", linewidth=0.7, alpha=0.6)
     ax.set_title(f"{name} ({geoid})", fontsize=10)
-    ax.grid(True, alpha=0.3)
+    ax.yaxis.set_minor_locator(MultipleLocator(5))
+    ax.grid(True, which="major", alpha=0.3)
+    ax.grid(True, which="minor", axis="y", alpha=0.55, linewidth=0.6, linestyle=":")
 axes[0].legend(loc="lower left", fontsize=8)
 for ax in axes[-3:]:
     ax.set_xlabel("year")
@@ -866,9 +881,16 @@ plt.show()
 
 The low and high scenarios change three things at once. Here we start
 from the baseline and change one thing at a time. The first two rows
-show the forecast the previous method would give: migration measured
-over five years, and over 20 years, with international migration left
-inside the rate.
+are earlier methods, for the record: one net rate over five years with
+the state's death rates; and the two-part migration method before death
+rates were scaled to each county's published deaths.
+
+The row "death rates: one schedule for migration and forecast" measures
+migration against today's death rates. Deaths and migration then offset
+exactly, and the forecast repeats each cohort's average change over the
+window. The baseline differs: it measures migration against the deaths
+of the window and forecasts with today's death rates, so a county whose
+death rates have moved since the window's average shows that move.
 """),
     code("""
 rates_alt = pd.read_parquet(DATA_INTERIM / "net_migration_rates_alternatives.parquet")
@@ -877,13 +899,13 @@ held_path = national_nim_path(FIRST_YEAR, END_YEAR, hold_level=INTL_NEAR_TERM_LE
 intl_held = international_by_age(international_from_national(shares, held_path), intl_pattern)
 
 def run_variant(geoid: str, name: str, rates: pd.DataFrame, international: pd.DataFrame | None,
-                **knobs) -> pd.Series:
+                *, previous_survival: bool = False, **knobs) -> pd.Series:
     asfr_c = asfr_all[(asfr_all["geoid"] == geoid) & (asfr_all["year"] == ASFR_YEAR)][["age", "asfr_per_1000"]]
     out = project_one_county(
         base_all[base_all["geoid"] == geoid], BASE_YEAR, END_YEAR,
-        survival=survival, asfr=asfr_c, net_mig=rates,
+        survival=(survival_state if previous_survival else survival), asfr=asfr_c, net_mig=rates,
         geoid=geoid, geography=name,
-        survival_geoid=("36115" if geoid == WASHINGTON else "36000"),
+        survival_geoid=(previous_survival_geoid(geoid) if previous_survival else geoid),
         net_mig_geoid=geoid, top_code_age=TOP_CODE_AGE,
         international=international, **knobs,
     )
@@ -894,11 +916,16 @@ sens_rows = []
 for geoid, name in COHORT.items():
     base_rate = _rate_for(ref_periods, geoid, "baseline")
     variants = {
-        "previous method: 5-year window, international left in": (
-            rates_alt[rates_alt["variant"] == "previous_window_total"], None, {}),
-        "20-year window, international left in": (
-            rates_alt[rates_alt["variant"] == "window_total"], None, {}),
+        "earlier method: 5-year window, international left in, state death rates": (
+            rates_alt[rates_alt["variant"] == "previous_window_total"], None, {"previous_survival": True}),
+        "earlier method: 20-year domestic rates, state death rates": (
+            rates_alt[rates_alt["variant"] == "domestic_state_schedule"], intl_by_age["baseline"],
+            {"previous_survival": True}),
         BASELINE_LABEL: (net_mig, intl_by_age["baseline"], {}),
+        "death rates: one schedule for migration and forecast": (
+            rates_alt[rates_alt["variant"] == "domestic_forecast_schedule"], intl_by_age["baseline"], {}),
+        "international left in the migration rates": (
+            rates_alt[rates_alt["variant"] == "window_total"], None, {}),
         "international: none": (net_mig, intl_by_age["low"], {}),
         f"international: {INTL_NEAR_TERM_LEVEL:,} US level to {END_YEAR}": (net_mig, intl_held, {}),
         f"international: Census 2023 projection from {FIRST_YEAR}": (net_mig, intl_by_age["high"], {}),
@@ -933,8 +960,8 @@ assert np.allclose(sens_base, main_base.reindex(sens_base.index)), "sensitivity 
     code("""
 w_end = sens_end["Washington"]
 diff = (w_end - w_end.loc[BASELINE_LABEL]).drop(BASELINE_LABEL)[::-1]
-fig, ax = plt.subplots(figsize=(10, 4.6))
-bar_colors = ["grey" if ("left in" in k) else ("C3" if v < 0 else "C2") for k, v in diff.items()]
+fig, ax = plt.subplots(figsize=(11.5, 5.4))
+bar_colors = ["grey" if k.startswith("earlier method") else ("C3" if v < 0 else "C2") for k, v in diff.items()]
 ax.barh(range(len(diff)), diff.values, color=bar_colors, height=0.65)
 for i, (k, v) in enumerate(diff.items()):
     ax.text(v + (60 if v >= 0 else -60), i, f"{v:+,.0f}", va="center",
@@ -953,12 +980,12 @@ fig.savefig(FIG_DIR / "forecast_washington_sensitivity.png", dpi=150, bbox_inche
 plt.show()
 """),
     md("""
-**Reading the chart.** Grey bars are the previous method, not
-assumptions we vary. For Washington County the choice of migration
-window and the level of domestic migration move the 2050 population by
-thousands. The international assumption moves it by hundreds, because
-the county's international migration is small. In counties with more
-international migration (Rensselaer, Saratoga) it matters more.
+**Reading the chart.** Grey bars are earlier methods, not assumptions
+we vary. For Washington County the choice of migration window and the
+level of domestic migration move the 2050 population by thousands. The
+international assumption moves it by hundreds, because the county's
+international migration is small. In counties with more international
+migration (Rensselaer, Saratoga) it matters more.
 """),
     # ---------------------------------------------------------------
     md("""
@@ -1157,6 +1184,50 @@ if final['cum_delta'] < 0:
     print(f"    international: {int(round(plot_decomp['international_mig'].sum())):>+8,d}")
 """),
     md("""
+### 7a. Do the forecast's deaths join the published deaths?
+
+The survival schedule is scaled so that implied deaths equal published
+deaths over the last three years. The forecast's deaths should therefore
+start where the published series ends, and then follow the aging of the
+population.
+"""),
+    code("""
+from popfc.data.census import full_year_components
+
+deaths_pub = full_year_components(components[components["source"] == "census_pep"], "deaths")
+decomp_all = {g: decompose_county_scenario(g, "baseline") for g in COHORT}
+cal_years = mortality_cal.loc[mortality_cal["use"] == "forecast", "calibration_years"].iloc[0]
+y0, y1 = (int(v) for v in cal_years.split("-"))
+
+rows = []
+fig, axes = plt.subplots(2, 3, figsize=(15, 7.5))
+for ax, (g, name) in zip(axes.ravel(), COHORT.items()):
+    d = deaths_pub[deaths_pub["geoid"] == g].sort_values("year")
+    f = decomp_all[g]["deaths"]
+    ax.bar(d["year"], d["value"], color="0.8", width=0.8, label="published deaths (Census Bureau)")
+    ax.plot(f.index, f.values, color="C3", linewidth=1.8, label="forecast deaths, baseline")
+    ax.axvline(BASE_YEAR + 0.5, color="black", linewidth=0.6, alpha=0.5)
+    ax.set_title(f"{name} County", fontsize=10)
+    ax.set_ylim(0, None)
+    ax.xaxis.set_major_locator(MultipleLocator(10))
+    ax.grid(True, alpha=0.3)
+    recent = d.loc[d["year"].between(y0, y1), "value"].mean()
+    rows.append({"geoid": g, "county": name,
+                 f"published deaths per year, {cal_years}": recent,
+                 f"forecast deaths, {BASE_YEAR + 1}": f.loc[BASE_YEAR + 1],
+                 "ratio": f.loc[BASE_YEAR + 1] / recent,
+                 f"forecast deaths, {END_YEAR}": f.loc[END_YEAR]})
+axes[0, 0].legend(fontsize=8, loc="lower right")
+fig.suptitle("Deaths per year — published history and the baseline forecast "
+             "(the year ending July 2010 has no published figure)", y=1.0)
+fig.tight_layout()
+fig.savefig(FIG_DIR / "forecast_deaths_check.png", dpi=150, bbox_inches="tight")
+plt.show()
+
+deaths_check = pd.DataFrame(rows).set_index("geoid")
+print(deaths_check.to_string(float_format=lambda x: f"{x:,.2f}" if x < 10 else f"{x:,.0f}"))
+"""),
+    md("""
 **Reading the decomposition.** The annual stacked bars show the
 three flows for each forecast year, with the black line tracking the
 *net* result (ΔPop). The cumulative plot shows how the total
@@ -1224,6 +1295,8 @@ def qa(forecasts: pd.DataFrame) -> None:
                                 & (intl_assumptions["year"] == BASE_YEAR + 1)]
                .set_index("geoid")["international_mig"])
     assert np.allclose(added, assumed.reindex(added.index), atol=1e-6), "international migrants not added in full"
+    # The forecast's first-year deaths sit close to recent published deaths.
+    assert deaths_check["ratio"].between(0.93, 1.10).all(), deaths_check["ratio"].to_dict()
     print("OK — all QA checks pass.")
 
 qa(forecasts)
@@ -1269,8 +1342,14 @@ for name, frame in (("international_migration_assumptions", intl_assumptions),
   before the engine runs, and added back at their launch-year level
   (§1a). The fertility schedule was scaled on all women, which matters
   only in counties with a women's prison (none of the cohort counties).
-- **Mortality** uses NY state 2022 rates for the comparison counties
-  and the USALEEP-adjusted schedule for Washington (Notebook 06).
+- **Mortality** uses the NY State 2022 age pattern scaled so each
+  county's implied deaths equal its published deaths of the last three
+  years (Notebook 07 §2b), held constant to 2050. No improvement in
+  death rates is assumed. The scale moves all ages and both sexes
+  together. For Washington the last three years' death rates are about
+  7% above the county's 20-year average relative to the same schedule;
+  the forecast assumes that level continues (§5c shows what that is
+  worth).
 - **ASFR** uses the national 2023 age pattern scaled to each county's
   observed base-year total births. The age pattern is held fixed across
   forecast years; only the *level* (via the scaling factor) reflects

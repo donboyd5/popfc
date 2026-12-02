@@ -846,8 +846,10 @@ and states international migration separately (Notebooks 07 and 08).
 **This notebook changes nothing in production.** On 2026-12-02
 production adopted the 20-year pooled window and separated
 international migration from it (Notebooks 07 and 08; see
-`docs/changelog.md`). The back-test scored window lengths with
-international migration left in; it has not scored the split.
+`docs/changelog.md`), and scaled death rates to each county's
+published deaths. The back-test scored window lengths with
+international migration left in and one survival schedule; it has not
+scored either later change.
 """),
     # ---------------------------------------------------------------
     md("""
@@ -883,7 +885,9 @@ assert (pooled_gain < 0).all(), "pooling no longer helps at 10 years"
 assert wf.loc[2050, window_label(5)] > wf.loc[2050, [window_label(w) for w in (10, 15, 20)]].max()
 assert abs(wf.loc[2026, window_label(5)] / launch_total - 1) < 0.02
 if production is not None:
-    assert abs(wf.loc[2050, RECOMMENDED] / production.loc[2050, "baseline"] - 1) < 0.02, (
+    # Production adds two things this engine lacks: international migration
+    # as a stated count, and death rates at their level of the last three years.
+    assert abs(wf.loc[2050, RECOMMENDED] / production.loc[2050, "baseline"] - 1) < 0.04, (
         "back-test engine with the 20-year pooled window should land near the production baseline")
 print("OK — all assertions pass.")
 """),

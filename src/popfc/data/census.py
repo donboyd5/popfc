@@ -679,3 +679,25 @@ def load_pep_2000_2009_components(
     vintage = vintage or _derive_vintage(path, fallback="v2009")
     df = _prepare_frame(read_csv_strings(path), state_filter=state_filter)
     return enforce_components_long_schema(_wide_to_long_components(df, vintage=vintage))
+
+
+def full_year_components(components: pd.DataFrame, measure: str) -> pd.DataFrame:
+    """One value per geography and year for `measure`, full years only.
+
+    `components` is `COMPONENTS_LONG_COLUMNS` from one or more Census
+    vintages. The first year of each vintage covers April 1 to July 1 only,
+    so it is dropped; where two vintages cover a year in full, the later one
+    wins. A year no vintage covers in full (2010, between Vintage 2009 and
+    Vintage 2020) is absent from the result.
+
+    Returns `geoid`, `geography`, `year`, `value`, `source`, `vintage`.
+    """
+    d = components[components["measure"] == measure]
+    if d.empty:
+        raise ValueError(f"full_year_components: no rows for measure {measure!r}")
+    first = d.groupby("vintage")["year"].transform("min")
+    d = d[d["year"] > first].sort_values("vintage").drop_duplicates(["geoid", "year"], keep="last")
+    out = d[["geoid", "geography", "year", "value", "source", "vintage"]].copy()
+    out["year"] = out["year"].astype(int)
+    out["value"] = out["value"].astype(float)
+    return out.sort_values(["geoid", "year"]).reset_index(drop=True)

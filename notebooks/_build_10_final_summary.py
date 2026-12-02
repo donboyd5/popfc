@@ -356,7 +356,9 @@ after 2021, which ended with the 2025 policy changes. The forecast does
 not carry it forward. The baseline assumes about 11 international
 migrants a year for Washington County through 2035 and about 30 a year
 by 2040 (Notebook 08 §2b). Domestic migration is the 20-year average,
-which for Washington is a net loss of about 70 people a year.
+which for Washington is a net loss of about 20 people a year once
+deaths are counted at their published level (Notebook 07 §2b). Nearly
+all of the projected decline is deaths exceeding births.
 """),
     # ---------------------------------------------------------------
     md("""
@@ -559,8 +561,9 @@ a known PEP-vs-NYSDOL methodology issue, handled by the
 reconciliation rule). The cohort-county forecasts can be trusted at
 the level of the engine's mechanics; the limitations are
 methodological (one domestic migration rate schedule held for 25
-years; an assumed level of international migration; a national age
-pattern for fertility; scenario choices) rather than data-quality.
+years; an assumed level of international migration; national and state
+age patterns for fertility and death rates, scaled to each county's
+births and deaths; scenario choices) rather than data-quality.
 """),
     # ---------------------------------------------------------------
     md("""
@@ -592,6 +595,7 @@ for name, p in paths.items():
 | `town_forecast_agesex.parquet`   | Full age-band × sex × year × scenario  |
 | `international_migration_assumptions.csv` | Net international migration assumed per county, year, scenario |
 | `county_forecast_sensitivity.csv` | County totals with one assumption changed at a time |
+| `mortality_calibration.csv`      | Each county's death rates relative to the state schedule |
 
 The CSVs are for analysts who want to open data in a spreadsheet; the
 parquets carry the full schema with dtypes preserved. Both can be read

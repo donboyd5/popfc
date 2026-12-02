@@ -348,3 +348,218 @@ def reconstruct_Lx_from_closed_survival(
             rows.append({"geoid": geoid, "year_start": year_start, "sex": sex,
                          "age": int(r["age"]) + 1, "Lx_recon": Lx})
     return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------------------
+# County schedules: the reference age pattern scaled to published deaths
+# ---------------------------------------------------------------------------
+#
+# Life tables exist for the state, not for counties. A county's deaths
+# implied by the state schedule can differ from its published deaths by 30%
+# either way. `calibrate_survival_to_deaths` keeps the state's age pattern
+# and scales its level per county, the way `popfc.models.fertility` scales
+# the national fertility pattern to published births.
+
+_SEXES = ("M", "F")
+_SHARE_MALE_AT_BIRTH = 1.05 / 2.05
+
+MORTALITY_CALIBRATION_COLUMNS: list[str] = [
+    "geoid", "geography",
+    "calibration_years",     # e.g. "2023-2025"; years end July 1
+    "n_years",
+    "published_deaths",      # summed over the calibration years
+    "reference_deaths",      # deaths the unscaled reference schedule implies, same years
+    "mortality_scale",       # k: calibrated survival = reference survival ** k
+    "reference_geoid", "source", "vintage", "notes",
+]
+
+
+def survival_arrays_by_geoid(
+    survival: pd.DataFrame,
+    geoids: Sequence[str],
+    *,
+    top_code_age: int,
+    reference_geoid: str | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Survival as arrays: closed `[geoid, sex, age 0..top-2]`, boundary
+    `[geoid, sex]`, birth `[geoid, sex]`; sexes in order M, F.
+
+    With `reference_geoid`, every geoid gets that schedule. Without it, each
+    geoid must have its own rows in `survival`.
+    """
+    def one(geoid: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        sub = survival[survival["geoid"] == geoid]
+        closed, boundary, birth = [], [], []
+        for sex in _SEXES:
+            d = sub[sub["sex"] == sex]
+            c = (d[d["band_type"] == "closed"].set_index("age")["Sx"].astype(float)
+                 .reindex(range(top_code_age - 1)))
+            b = d[d["band_type"] == "boundary"]
+            n = d[d["band_type"] == "birth"]
+            if c.isna().any() or len(b) != 1 or len(n) != 1 or int(b["age"].iloc[0]) != top_code_age:
+                raise ValueError(
+                    f"survival_arrays_by_geoid: schedule {geoid!r} sex {sex!r} is not complete "
+                    f"for top code {top_code_age}"
+                )
+            closed.append(c.to_numpy())
+            boundary.append(float(b["Sx"].iloc[0]))
+            birth.append(float(n["Sx"].iloc[0]))
+        return np.array(closed), np.array(boundary), np.array(birth)
+
+    if reference_geoid is not None:
+        c, b, n = one(reference_geoid)
+        g = len(geoids)
+        return np.tile(c, (g, 1, 1)), np.tile(b, (g, 1)), np.tile(n, (g, 1))
+    parts = [one(g) for g in geoids]
+    return (np.stack([p[0] for p in parts]), np.stack([p[1] for p in parts]),
+            np.stack([p[2] for p in parts]))
+
+
+def _deaths_inputs(pop_by_age, births, geoids, years, top_code_age, label):
+    """Start-of-year population `[geoid, year, sex, age]` and births
+    `[geoid, year]` for the years ending July 1 of `years`."""
+    n_ages = top_code_age + 1
+    starts = [y - 1 for y in years]
+    full = pd.MultiIndex.from_product([geoids, starts, _SEXES, range(n_ages)])
+    p = pop_by_age[pop_by_age["year"].isin(starts) & pop_by_age["geoid"].isin(geoids)]
+    p = p.groupby(["geoid", "year", "sex", "age"])["population"].sum().astype(float).reindex(full)
+    if p.isna().any():
+        raise ValueError(f"{label}: population missing for (geoid, year, sex, age) {p[p.isna()].index[0]}")
+    b = births[births["year"].isin(years) & births["geoid"].isin(geoids)]
+    b = b.groupby(["geoid", "year"])["value"].sum().astype(float).reindex(
+        pd.MultiIndex.from_product([geoids, years]))
+    if b.isna().any():
+        raise ValueError(f"{label}: births missing for (geoid, year) {b[b.isna()].index[0]}")
+    return (p.to_numpy().reshape(len(geoids), len(years), 2, n_ages),
+            b.to_numpy().reshape(len(geoids), len(years)))
+
+
+def _implied_deaths(pop, births, closed, boundary, birth, scale=None):
+    """Deaths `[geoid, year]` when survival is `S ** scale` (`scale` per geoid)."""
+    k = np.ones(pop.shape[0]) if scale is None else np.asarray(scale, dtype=float)
+    c = closed ** k[:, None, None]
+    b = boundary ** k[:, None]
+    n = birth ** k[:, None]
+    top = pop.shape[-1] - 1
+    d_closed = (pop[..., : top - 1] * (1.0 - c[:, None])).sum(axis=(-1, -2))
+    d_open = ((pop[..., top - 1] + pop[..., top]) * (1.0 - b[:, None])).sum(axis=-1)
+    shares = np.array([_SHARE_MALE_AT_BIRTH, 1.0 - _SHARE_MALE_AT_BIRTH])
+    d_birth = births * ((1.0 - n) * shares).sum(axis=-1)[:, None]
+    return d_closed + d_open + d_birth
+
+
+def expected_deaths(
+    pop_by_age: pd.DataFrame,
+    births: pd.DataFrame,
+    survival: pd.DataFrame,
+    *,
+    years: Sequence[int],
+    top_code_age: int = 85,
+    reference_geoid: str | None = None,
+) -> pd.DataFrame:
+    """Deaths a survival schedule implies, per county and year ending July 1.
+
+    Deaths in year y are the people in the July 1, y-1 population who do not
+    survive the year, plus the year's births who do not reach July 1.
+    `births` holds `geoid`, `year`, `value`. With `reference_geoid` every
+    county uses that schedule; without it each uses its own.
+
+    Returns `geoid`, `year`, `expected_deaths`.
+    """
+    years = [int(y) for y in years]
+    geoids = sorted(pop_by_age["geoid"].unique())
+    pop, b = _deaths_inputs(pop_by_age, births, geoids, years, top_code_age, "expected_deaths")
+    closed, boundary, birth = survival_arrays_by_geoid(
+        survival, geoids, top_code_age=top_code_age, reference_geoid=reference_geoid)
+    d = _implied_deaths(pop, b, closed, boundary, birth)
+    return pd.DataFrame({
+        "geoid": np.repeat(geoids, len(years)),
+        "year": np.tile(years, len(geoids)),
+        "expected_deaths": d.reshape(-1),
+    })
+
+
+def calibrate_survival_to_deaths(
+    pop_by_age: pd.DataFrame,
+    deaths: pd.DataFrame,
+    births: pd.DataFrame,
+    survival: pd.DataFrame,
+    *,
+    years: Sequence[int],
+    reference_geoid: str = "36000",
+    top_code_age: int = 85,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Scale the reference survival schedule so each county's implied deaths
+    equal its published deaths over `years`.
+
+    For each county we find one number k such that survival `S(x) ** k`,
+    applied to the county's population by sex and age, gives the published
+    deaths summed over `years` (years ending July 1). k multiplies the death
+    rate at every age by about the same factor: k = 1.15 means death rates
+    about 15% above the reference at every age. The reference's age pattern
+    is kept.
+
+    `pop_by_age` must be the population the published deaths refer to (all
+    residents, institutions included). `deaths` and `births` hold `geoid`,
+    `year`, `value`; `vintage` is used for provenance if present.
+
+    Returns `(survival, calibration)`: `SURVIVAL_RATES_COLUMNS` with one
+    schedule per county, and `MORTALITY_CALIBRATION_COLUMNS`.
+    """
+    years = sorted(int(y) for y in years)
+    label = "calibrate_survival_to_deaths"
+    geoids = sorted(pop_by_age["geoid"].unique())
+    pop, b = _deaths_inputs(pop_by_age, births, geoids, years, top_code_age, label)
+    d = deaths[deaths["year"].isin(years) & deaths["geoid"].isin(geoids)]
+    published = d.groupby(["geoid", "year"])["value"].sum().astype(float).reindex(
+        pd.MultiIndex.from_product([geoids, years]))
+    if published.isna().any():
+        raise ValueError(f"{label}: deaths missing for (geoid, year) {published[published.isna()].index[0]}")
+    target = published.to_numpy().reshape(len(geoids), len(years)).sum(axis=1)
+    if (target <= 0).any():
+        raise ValueError(f"{label}: no published deaths for {geoids[int(np.argmax(target <= 0))]!r}")
+
+    closed, boundary, birth = survival_arrays_by_geoid(
+        survival, geoids, top_code_age=top_code_age, reference_geoid=reference_geoid)
+    reference = _implied_deaths(pop, b, closed, boundary, birth).sum(axis=1)
+    lo, hi = np.full(len(geoids), 0.05), np.full(len(geoids), 20.0)
+    for _ in range(60):
+        mid = (lo + hi) / 2.0
+        low = _implied_deaths(pop, b, closed, boundary, birth, mid).sum(axis=1) < target
+        lo, hi = np.where(low, mid, lo), np.where(low, hi, mid)
+    k = (lo + hi) / 2.0
+    if ((k < 0.06) | (k > 19.0)).any():
+        raise ValueError(f"{label}: no scale found for {geoids[int(np.argmax((k < 0.06) | (k > 19.0)))]!r}")
+
+    names = pop_by_age.dropna(subset=["geography"]).groupby("geoid")["geography"].last()
+    span = f"{years[0]}-{years[-1]}" if len(years) > 1 else f"{years[0]}"
+    ref = survival[survival["geoid"] == reference_geoid]
+    scale = pd.Series(k, index=geoids)
+    out = ref.drop(columns=["geoid", "geography"]).merge(
+        pd.DataFrame({"geoid": geoids}), how="cross")
+    out["geography"] = out["geoid"].map(names)
+    out["Sx"] = (out["Sx"].astype(float) ** out["geoid"].map(scale)).astype("Float64")
+    out["vintage"] = out["vintage"].astype(str) + f"_deaths_{span}"
+    out["notes"] = (
+        f"schedule {reference_geoid} scaled to the county's published deaths, {span}: Sx ** "
+        + out["geoid"].map(scale).map("{:.4f}".format)
+    )
+    out = out[SURVIVAL_RATES_COLUMNS].sort_values(["geoid", "sex", "age"]).reset_index(drop=True)
+
+    vint = (d.groupby("geoid")["vintage"].agg(lambda s: "+".join(sorted(set(s.astype(str)))))
+            if "vintage" in d else pd.Series("", index=geoids))
+    calibration = pd.DataFrame({
+        "geoid": geoids,
+        "geography": [names.get(g) for g in geoids],
+        "calibration_years": span,
+        "n_years": len(years),
+        "published_deaths": target,
+        "reference_deaths": reference,
+        "mortality_scale": k,
+        "reference_geoid": reference_geoid,
+        "source": "census_pep deaths; " + str(ref["source"].iloc[0]) + " schedule",
+        "vintage": [vint.get(g, "") for g in geoids],
+        "notes": "" if len(years) == years[-1] - years[0] + 1 else
+                 "years used: " + ",".join(str(y) for y in years),
+    })
+    return out, calibration[MORTALITY_CALIBRATION_COLUMNS]

@@ -56,12 +56,16 @@ the window:
     m(x) = sum [P(x+1, t+1) - I(x+1, t+1)] / sum P(x, t)  -  S(x)
 
 `P` is the July 1 population without state prisoners, `I` is net
-international migrants, and `S` is the NY State survival rate. The oldest
+international migrants, and `S` is the county's survival rate. The oldest
 group (85+) follows the same rule with ages 84 and 85+ as the source.
 
-`m` is everything that changed a cohort's size other than state survival
-rates and international migration. It includes local death rates that
-differ from the state's, and errors in the estimates.
+`S` is the NY State schedule scaled so that the deaths it implies for the
+county equal the county's published deaths (§2b). Without that step a
+county whose death rates are above the state's shows the extra deaths as
+out-migration.
+
+`m` is everything that changed a cohort's size other than deaths and
+international migration. It includes errors in the estimates.
 
 ## Outputs
 
@@ -74,10 +78,14 @@ differ from the state's, and errors in the estimates.
   international migrants by sex and age.
 - `data_interim/migration_by_year.parquet` — implied migrants per county
   and year in the window, split into domestic and international.
+- `data_interim/survival_rates_county.parquet` — one survival schedule
+  per county, scaled to its published deaths of the last three years.
+  Notebook 08 forecasts with it.
+- `data_interim/mortality_calibration.parquet` — the scale for each
+  county and the deaths behind it.
 - `data_interim/net_migration_rates.parquet` — the domestic rates.
-- `data_interim/net_migration_rates_alternatives.parquet` — the previous
-  five-year rates and the 20-year rates with international migration left
-  in, for the comparison in Notebook 08.
+- `data_interim/net_migration_rates_alternatives.parquet` — other sets of
+  rates, for the comparisons in Notebook 08.
 """),
     # ---------------------------------------------------------------
     code("""
@@ -89,6 +97,7 @@ import pandas as pd
 
 from popfc.backtest import build_agesex_history
 from popfc.data.census import (
+    full_year_components,
     load_cc_intercensal_agesex,
     load_pep_2000_2009_components,
     load_pep_2010_2020,
@@ -110,7 +119,11 @@ from popfc.models.migration import (
     build_windowed_migration_rates,
     residual_migration_by_year,
 )
-from popfc.models.mortality import survival_rates_from_life_table
+from popfc.models.mortality import (
+    calibrate_survival_to_deaths,
+    expected_deaths,
+    survival_rates_from_life_table,
+)
 from popfc.paths import DATA_INTERIM, FULL_FIPS, PROJECT_ROOT
 from popfc.special_pop import (
     hold_special_population_outside_range,
@@ -135,6 +148,8 @@ TOP_CODE_AGE = 85
 MIGRATION_WINDOW = 20           # year-pairs before the launch year
 PREVIOUS_WINDOW = 5             # the window production used before, for comparison
 PATTERN_YEARS = (2026, 2035)    # projection years that set the age pattern of international migrants
+MORTALITY_YEARS = 3             # latest years of published deaths that set the forecast's death rates
+STATE_SCHEDULE = "36000"
 
 FIG_DIR = PROJECT_ROOT / "notebooks" / "figures"
 FIG_DIR.mkdir(exist_ok=True)
@@ -328,6 +343,142 @@ assert np.allclose(check.reindex(want.index), want), "ages do not sum to the cou
 """),
     # ---------------------------------------------------------------
     md("""
+## 2b. Survival: the state schedule scaled to each county's deaths
+
+Life tables exist for New York State, not for its counties. Applied to a
+county's population, the state schedule implies a number of deaths. For
+many counties that number is far from the deaths the Census Bureau
+publishes. Over the last three years published deaths were about 40%
+below the implied number in Manhattan, about 25% above it in Montgomery
+and Chemung, and 16% above it in Washington County.
+
+We keep the state's age pattern and scale its level, one number `k` per
+county: survival becomes `S(x) ** k`, which multiplies the death rate at
+every age by about `k`. We choose `k` so that implied deaths equal
+published deaths. This is the same idea as the fertility schedule
+(national age pattern, county level).
+
+We do it twice, for two uses:
+
+- **Measuring past migration**: `k` matches the county's deaths summed
+  over the window. Migration is what is left of a cohort's change after
+  deaths, so the deaths have to be the ones that happened.
+- **The forecast**: `k` matches the deaths of the last three years.
+  The forecast then starts from today's death rates, as it starts from
+  today's fertility.
+
+Published deaths are for all residents, so we calibrate on the full
+population (prisoners included).
+"""),
+    code("""
+ny_counties = components_all[(components_all["state_fips"] == "36") & (components_all["county_fips"] != "000")]
+deaths_pub = full_year_components(ny_counties, "deaths")
+births_pub = full_year_components(ny_counties, "births")
+hist_total = history[["geoid", "geography", "year", "sex", "age", "population"]]
+
+# No vintage covers the year ending July 1, 2010 in full, so it has no published deaths.
+window_death_years = [y for y in WINDOW_YEARS[1:] if y in set(deaths_pub["year"])]
+forecast_death_years = list(range(LAUNCH_YEAR - MORTALITY_YEARS + 1, LAUNCH_YEAR + 1))
+
+survival_window, cal_window = calibrate_survival_to_deaths(
+    hist_total, deaths_pub, births_pub, survival, years=window_death_years,
+    reference_geoid=STATE_SCHEDULE, top_code_age=TOP_CODE_AGE)
+survival_forecast, cal_forecast = calibrate_survival_to_deaths(
+    hist_total, deaths_pub, births_pub, survival, years=forecast_death_years,
+    reference_geoid=STATE_SCHEDULE, top_code_age=TOP_CODE_AGE)
+calibration = pd.concat([
+    cal_window.assign(use="measuring migration"),
+    cal_forecast.assign(use="forecast"),
+], ignore_index=True)
+survival_forecast.to_parquet(DATA_INTERIM / "survival_rates_county.parquet", index=False)
+calibration.to_parquet(DATA_INTERIM / "mortality_calibration.parquet", index=False)
+
+print(f"years of published deaths in the window: {len(window_death_years)} "
+      f"({window_death_years[0]}-{window_death_years[-1]}, without "
+      f"{sorted(set(WINDOW_YEARS[1:]) - set(window_death_years))})")
+print(f"forecast schedule calibrated on {forecast_death_years[0]}-{forecast_death_years[-1]}")
+print()
+scale = calibration.pivot(index="geoid", columns="use", values="mortality_scale")
+show = cal_forecast.set_index("geoid").loc[list(COHORT), ["published_deaths", "reference_deaths"]]
+show = show.rename(columns={
+    "published_deaths": f"published deaths {forecast_death_years[0]}-{forecast_death_years[-1]}",
+    "reference_deaths": "deaths the state schedule implies",
+})
+show["scale k, forecast"] = scale.loc[list(COHORT), "forecast"]
+show["scale k, measuring migration"] = scale.loc[list(COHORT), "measuring migration"]
+show.insert(0, "county", pd.Series(COHORT))
+print(show.to_string(float_format=lambda x: f"{x:,.3f}" if x < 10 else f"{x:,.0f}"))
+print()
+print("scale k across the 62 counties:")
+print(scale.describe().loc[["min", "25%", "50%", "75%", "max"]].round(3).to_string())
+"""),
+    code("""
+# Plausibility: does the scale vary across counties the way death rates are known to?
+names = cal_forecast.set_index("geoid")["geography"].str.replace(" County", "")
+order = scale["forecast"].sort_values().index
+fig, ax = plt.subplots(figsize=(8.5, 12))
+ypos = np.arange(len(order))
+ax.hlines(ypos, scale.loc[order, "measuring migration"], scale.loc[order, "forecast"], color=GRID, lw=2)
+ax.plot(scale.loc[order, "measuring migration"], ypos, "o", color=GRAY, ms=5,
+        label=f"deaths of {window_death_years[0]}-{window_death_years[-1]} (measuring migration)")
+ax.plot(scale.loc[order, "forecast"], ypos, "o", color=BLUE, ms=5,
+        label=f"deaths of {forecast_death_years[0]}-{forecast_death_years[-1]} (forecast)")
+ax.axvline(1.0, color=INK, lw=0.8)
+ax.set_yticks(ypos)
+ax.set_yticklabels([names[g] for g in order], fontsize=7.5)
+for tick, g in zip(ax.get_yticklabels(), order):
+    if g in COHORT:
+        tick.set_fontweight("bold")
+        tick.set_color(ORANGE)
+ax.set_ylim(-1, len(order))
+ax.set_xlabel("death rates relative to the NY State schedule (k); 1.0 = state")
+ax.set_title("Death rates by county relative to the state schedule\\n(the six forecast counties in orange)")
+ax.legend(loc="lower right", fontsize=8.5)
+fig.tight_layout()
+fig.savefig(FIG_DIR / "mortality_scale_by_county.png", bbox_inches="tight")
+plt.show()
+
+# Published deaths against what each schedule implies, year by year.
+death_years = sorted(set(deaths_pub["year"]) & set(range(WINDOW_YEARS[1], LAUNCH_YEAR + 1)))
+implied = {
+    "state schedule": expected_deaths(hist_total, births_pub, survival, years=death_years,
+                                      top_code_age=TOP_CODE_AGE, reference_geoid=STATE_SCHEDULE),
+    "scaled to the window's deaths": expected_deaths(hist_total, births_pub, survival_window,
+                                                     years=death_years, top_code_age=TOP_CODE_AGE),
+    "scaled to the last three years (forecast)": expected_deaths(
+        hist_total, births_pub, survival_forecast, years=death_years, top_code_age=TOP_CODE_AGE),
+}
+fig, axes = plt.subplots(2, 3, figsize=(15, 7.5))
+line_styles = [(GRAY, "--"), (ORANGE, "-"), (BLUE, "-")]
+for ax, (g, name) in zip(axes.ravel(), COHORT.items()):
+    d = deaths_pub[(deaths_pub["geoid"] == g) & deaths_pub["year"].isin(death_years)]
+    ax.bar(d["year"], d["value"], color="#d9d9d9", width=0.8, label="published deaths")
+    for (label, frame), (color, ls) in zip(implied.items(), line_styles):
+        f = frame[frame["geoid"] == g]
+        ax.plot(f["year"], f["expected_deaths"], color=color, ls=ls, lw=1.8, marker="o", ms=3, label=label)
+    ax.set_title(f"{name} County")
+    ax.set_ylim(0, None)
+    ax.set_xticks(range(death_years[0], death_years[-1] + 1, 4))
+axes[0, 0].legend(fontsize=8, loc="lower right", frameon=True, framealpha=0.9)
+fig.suptitle("Deaths per year: published, and what each survival schedule implies "
+             "(the year ending July 2010 has no published figure)", x=0.01, ha="left", fontsize=11)
+fig.tight_layout()
+fig.savefig(FIG_DIR / "mortality_deaths_check.png", bbox_inches="tight")
+plt.show()
+"""),
+    md("""
+**Reading the charts.** The scale follows a known pattern: death rates
+well below the state schedule in New York City and its suburbs, above it
+in much of upstate. The gap between the two dots is how far a county's
+recent death rates are from its 20-year average, relative to the same
+schedule. Downstate the recent dot is lower (death rates have fallen);
+for Washington and several other upstate counties it is higher.
+
+In the six panels the scaled lines pass through the published bars on
+average by construction. One number per county cannot follow single
+years: the pandemic years (2021 and 2022) sit above the line.
+"""),
+    md("""
 ## 3. Domestic migration rates
 
 `build_windowed_migration_rates` pools the window's year-pairs and removes
@@ -338,8 +489,8 @@ migration left in.
 """),
     code("""
 m = build_windowed_migration_rates(
-    pop, survival, launch_year=LAUNCH_YEAR, window=MIGRATION_WINDOW,
-    international=intl_by_age, top_code_age=TOP_CODE_AGE, state_geoid="36000",
+    pop, survival_window, launch_year=LAUNCH_YEAR, window=MIGRATION_WINDOW,
+    international=intl_by_age, top_code_age=TOP_CODE_AGE, state_geoid=None,
 )
 prison_counties = set(special_totals.loc[special_totals["population"] > 0, "geoid"])
 m["notes"] = m["notes"].where(
@@ -347,9 +498,19 @@ m["notes"] = m["notes"].where(
     m["notes"] + "; state prison population (NYS DOCCS) removed before measuring",
 )
 m_total_window = build_windowed_migration_rates(
-    pop, survival, launch_year=LAUNCH_YEAR, window=MIGRATION_WINDOW, top_code_age=TOP_CODE_AGE)
+    pop, survival_window, launch_year=LAUNCH_YEAR, window=MIGRATION_WINDOW,
+    top_code_age=TOP_CODE_AGE, state_geoid=None)
 recent = pop[pop["year"] >= LAUNCH_YEAR - PREVIOUS_WINDOW]
-m_previous = build_net_migration_rates(recent, survival, top_code_age=TOP_CODE_AGE, state_geoid="36000")
+m_previous = build_net_migration_rates(recent, survival, top_code_age=TOP_CODE_AGE, state_geoid=STATE_SCHEDULE)
+# Two more sets for Notebook 08's comparisons: domestic rates measured against
+# the unscaled state schedule (the method before the deaths calibration), and
+# against the forecast schedule (so deaths and migration offset exactly).
+m_state_schedule = build_windowed_migration_rates(
+    pop, survival, launch_year=LAUNCH_YEAR, window=MIGRATION_WINDOW,
+    international=intl_by_age, top_code_age=TOP_CODE_AGE, state_geoid=STATE_SCHEDULE)
+m_forecast_schedule = build_windowed_migration_rates(
+    pop, survival_forecast, launch_year=LAUNCH_YEAR, window=MIGRATION_WINDOW,
+    international=intl_by_age, top_code_age=TOP_CODE_AGE, state_geoid=None)
 
 print(f"net_migration_rates rows: {len(m):,}  ({m['geoid'].nunique()} counties)")
 print("year_basis:", m["year_basis"].iloc[0])
@@ -374,9 +535,10 @@ def implied_migrants(rates: pd.DataFrame, base: pd.DataFrame) -> pd.DataFrame:
     return out
 
 imp = {
-    f"previous: {PREVIOUS_WINDOW}-year window, international left in": implied_migrants(m_previous, latest),
+    f"previous: {PREVIOUS_WINDOW}-year window, international left in, state schedule": implied_migrants(m_previous, latest),
     f"{MIGRATION_WINDOW}-year window, international left in": implied_migrants(m_total_window, latest),
     f"{MIGRATION_WINDOW}-year window, domestic only (used)": implied_migrants(m, latest),
+    f"{MIGRATION_WINDOW}-year window, domestic only, state schedule": implied_migrants(m_state_schedule, latest),
 }
 cmp_rates = pd.DataFrame({k: v.groupby("geoid")["migrants"].sum() for k, v in imp.items()}).loc[list(COHORT)]
 cmp_rates.insert(0, "county", pd.Series(COHORT))
@@ -384,7 +546,7 @@ print(f"Net migrants per year each set of rates implies on the {LAUNCH_YEAR} pop
 print(cmp_rates.to_string(float_format=lambda x: f"{x:+,.0f}"))
 
 fig, axes = plt.subplots(1, 2, figsize=(14, 4.2), sharey=True)
-styles = [(GRAY, 1.4, "--"), (ORANGE, 1.6, "-"), (BLUE, 2.0, "-")]
+styles = [(GRAY, 1.4, "--"), (ORANGE, 1.6, "-"), (BLUE, 2.0, "-"), (INK, 1.0, ":")]
 for ax, sex in zip(axes, ("M", "F")):
     for (label, frame), (color, lw, ls) in zip(imp.items(), styles):
         f = frame[(frame["geoid"] == WASHINGTON) & (frame["sex"] == sex)
@@ -412,8 +574,8 @@ is what matters.
 """),
     code("""
 by_year = residual_migration_by_year(
-    pop, survival, launch_year=LAUNCH_YEAR, window=MIGRATION_WINDOW,
-    international=intl_by_age, top_code_age=TOP_CODE_AGE,
+    pop, survival_window, launch_year=LAUNCH_YEAR, window=MIGRATION_WINDOW,
+    international=intl_by_age, top_code_age=TOP_CODE_AGE, state_geoid=None,
 )
 by_year.to_parquet(DATA_INTERIM / "migration_by_year.parquet", index=False)
 
@@ -463,8 +625,8 @@ launch-year population. Counties without a state prison are unchanged.
 """),
     code("""
 m_with_prisoners = build_windowed_migration_rates(
-    pop_total, survival, launch_year=LAUNCH_YEAR, window=MIGRATION_WINDOW,
-    international=intl_by_age, top_code_age=TOP_CODE_AGE,
+    pop_total, survival_window, launch_year=LAUNCH_YEAR, window=MIGRATION_WINDOW,
+    international=intl_by_age, top_code_age=TOP_CODE_AGE, state_geoid=None,
 )
 before = implied_migrants(m_with_prisoners, pop_total[pop_total["year"] == LAUNCH_YEAR])
 after = implied_migrants(m, latest)
@@ -587,6 +749,8 @@ print(f"wrote {out_path}  ({len(m):,} rows)")
 alternatives = pd.concat([
     m_previous.assign(variant="previous_window_total"),
     m_total_window.assign(variant="window_total"),
+    m_state_schedule.assign(variant="domestic_state_schedule"),
+    m_forecast_schedule.assign(variant="domestic_forecast_schedule"),
 ], ignore_index=True)
 alt_path = DATA_INTERIM / "net_migration_rates_alternatives.parquet"
 alternatives.to_parquet(alt_path, index=False)
@@ -604,8 +768,15 @@ print(f"wrote {alt_path}  ({len(alternatives):,} rows)")
   migrants are mostly farm workers or mostly students has a different
   mix.
 - **The prison population before 2008** is held at its 2008 level.
-- **One survival schedule for every county.** A county with higher death
-  rates than the state shows the difference as out-migration here.
+- **One scale per county for death rates.** The scale moves every age
+  and both sexes together and keeps the state's age pattern. A county
+  whose death rates differ from the state's at some ages more than
+  others still shows that difference as migration at those ages.
+- **The scale for measuring migration is a 20-year average.** Death
+  rates fell over the window and spiked in 2021 and 2022, so single
+  years in §3a carry some deaths as migration; the window total does not.
+- **The scale depends on the population estimates by age**, most of all
+  at ages 85 and over, where most deaths occur.
 """),
 ]
 

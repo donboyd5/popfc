@@ -593,11 +593,12 @@ the Census components and an age tilt from ACS B07001) and ran
 component scenarios in Notebook 08. The split described above replaces
 it: international migration is now a number of people, not a rate, and
 the domestic rate is measured after taking those people out. The
-notebooks no longer call the Batch 4b code or write
-`net_migration_components.parquet` and
-`county_forecasts_components.parquet`. The functions remain in
-`popfc.models.migration` and the engine. `docs/changelog.md`
-(2026-05, Batch 4b) records how the old method worked.
+pipeline no longer writes `net_migration_components.parquet` or
+`county_forecasts_components.parquet`, and we removed the Batch 4b code
+(`decompose_net_migration`, the B07001 age-shape functions, the
+engine's component mode) on 2026-12-02. `docs/changelog.md` (2026-05,
+Batch 4b) records how the old method worked; the code is in git history
+before that date.
 
 ### USALEEP-based county mortality differentials (diagnostic only)
 

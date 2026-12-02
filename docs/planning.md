@@ -161,8 +161,12 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
   50,209 (−15.4%; was 54,224)**; low 44,986, high 56,203. Towns rerun
   and sum to the county. **295 tests pass.** The user confirmed the
   scenario definitions, the international path after 2035, and the
-  share years on 2026-12-02. **Still open:** whether to delete the
-  unused Batch 4b decomposition code; follow-ups in issue #36. Details: `docs/changelog.md`,
+  share years on 2026-12-02. Follow-ups in issue #36.
+- **Done 2026-12-02 on `refactor/remove-rate-decomposition` (merged
+  2026-12-02, pull requests #37 and #38):** with the user's go-ahead, removed the
+  unused Batch 4b rate decomposition (`decompose_net_migration`, the
+  B07001 age-shape functions, the engine's component mode, 15 tests).
+  Forecasts are identical before and after. **280 tests pass.** Details: `docs/changelog.md`,
   `docs/methodology.md` §"Domestic migration via the residual method"
   and §"International migration".
 - **Open issues:** #28 (the CCR cap floors survival at the oldest
@@ -556,7 +560,8 @@ Copy-paste into a new session to continue:
 > years before launch; international migration is a stated number of people a
 > year (national level × county share). Washington baseline 2050 is **50,209**
 > (−15.4% from 59,353 in 2025; it was 54,224 with one net rate over 2020-2025).
-> All of this is on `main`. **295 tests pass**.
+> The unused Batch 4b rate decomposition code is removed (pull requests #37 and
+> #38). All of this is on `main`. **280 tests pass**.
 >
 > **Where to find current state:** `docs/changelog.md` is the canonical
 > "what we did recently" record (newest first) — read it for the latest
@@ -599,8 +604,7 @@ Copy-paste into a new session to continue:
 > window too short. On 2026-12-02 the forecast moved to 20-year domestic rates
 > plus a stated level of international migration (`feat/migration-window`).
 > I confirmed the scenario definitions, the international path after 2035, and
-> the county-share years. Still open: whether to delete the unused Batch 4b
-> decomposition code, and the follow-ups in issue #36 (back-test the split;
+> the county-share years. Still open: the follow-ups in issue #36 (back-test the split;
 > revisit the 321,000 level when Vintage 2026 arrives in spring 2027; Whitehall).
 > Next: calibrate deaths (issue #29). Still open from 2026-05-29: a **new approach to the
 > town forecasts**. For

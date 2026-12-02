@@ -11,6 +11,36 @@ the substantive changes. Entries are newest first.
 
 ---
 
+## 2026-12-02 — `refactor/remove-rate-decomposition` (merged 2026-12-02, pull requests #37 and #38)
+
+**Removes unused code. Forecasts are unchanged.** With the user's
+go-ahead we deleted the Batch 4b rate decomposition, which the
+migration split (entry below) replaced:
+
+- `popfc.models.migration`: `decompose_net_migration`,
+  `b07001_age_component_shape`, `expand_age_shape_to_single_year`, and
+  their helpers and column lists.
+- `popfc.models.cohort_component`: the engine's component mode
+  (`net_mig_components`, `net_mig_dom_multiplier`,
+  `net_mig_int_multiplier`).
+- 15 tests of that code.
+
+Kept: the ACS B07001 loader and downloads; `build_net_migration_rates`
+(Notebook 13 and the back-test tests use it);
+`historical_reference_periods` (unused by the notebooks since the
+migration split, but not part of the decomposition).
+
+**Verification.** 280 tests pass. The full pipeline (`make run-all`,
+Notebooks 01-10) ran clean, and `county_forecasts.parquet` and
+`town_forecasts.parquet` are identical, cell for cell, to their values
+before the removal. Notebooks 13 and 14 rerun clean.
+
+The stale files `data_interim/net_migration_components.parquet` and
+`data_interim/county_forecasts_components.parquet` may still sit in a
+working copy from an earlier run; nothing reads or writes them.
+
+---
+
 ## 2026-12-02 — `feat/migration-window` (merged 2026-12-02, pull requests #34 and #35)
 
 **Changes the production forecast.** Migration now has two parts:
@@ -131,9 +161,8 @@ Flows now carry year t+1.
 **No longer used.** Notebooks 07 and 08 do not call the Batch 4b rate
 decomposition (`decompose_net_migration`, the engine's component mode)
 or write `net_migration_components.parquet` and
-`county_forecasts_components.parquet`. The code and its tests remain;
-whether to delete them is an open question for the user. Follow-ups
-are in issue #36.
+`county_forecasts_components.parquet`. The code and its tests were
+removed the same day (entry above). Follow-ups are in issue #36.
 
 **New files.** `popfc.models.international`,
 `popfc.data.census_projections`, `load_pep_2000_2009_components`;

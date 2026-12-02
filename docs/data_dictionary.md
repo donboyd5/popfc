@@ -236,7 +236,9 @@ data.ny.gov `55zc-sp6m`).
 **Domestic** migration rates by the residual method, pooled over the 20
 year-pairs before the launch year, measured on the population without
 state prisoners and after taking international migrants out. `notes`
-says so on every row.
+says so on every row. Survival in the residual is the county schedule
+scaled to the window's published deaths (`mortality_calibration.parquet`,
+use `measuring migration`).
 
 | Column          | Type            | Description |
 |-----------------|-----------------|-------------|
@@ -255,10 +257,38 @@ Coverage: 10,540 rows (62 counties × 2 sexes × 85 ages).
 
 ### `net_migration_rates_alternatives.parquet` (Notebook 07)
 
-Same columns plus `variant`, for comparison only:
-`previous_window_total` (the five-year average rates used until
-2026-12-02, international left in) and `window_total` (the 20-year
-pooled rates with international left in). 21,080 rows.
+Same columns plus `variant`, for comparison only (10,540 rows each):
+
+| `variant` | What it is |
+|---|---|
+| `previous_window_total` | Five-year average rates, international left in, state survival schedule (the method until 2026-12-02) |
+| `window_total` | 20-year pooled rates, international left in, county schedule |
+| `domestic_state_schedule` | 20-year domestic rates measured against the unscaled state schedule (the method before the deaths calibration) |
+| `domestic_forecast_schedule` | 20-year domestic rates measured against the forecast schedule (one schedule for both uses) |
+
+### `survival_rates_county.parquet` (Notebook 07) — SURVIVAL_RATES_COLUMNS
+
+One survival schedule per NY county, top code 85: the NY State 2022
+schedule raised to the county's forecast scale `k` (deaths of the last
+three years). The forecast uses it. `vintage` ends in
+`_deaths_2023-2025`; `notes` states the scale. 10,664 rows (62 counties
+× 2 sexes × 86 rows: births, ages 0-83, and the 85+ boundary).
+
+### `mortality_calibration.parquet` (Notebook 07) — MORTALITY_CALIBRATION_COLUMNS + `use`
+
+Two rows per county.
+
+| Column | Type | Description |
+|---|---|---|
+| `geoid`, `geography` | string | County |
+| `use` | string | `measuring migration` (deaths over the window) or `forecast` (deaths of the last three years) |
+| `calibration_years` | string | First and last year, e.g. `2023-2025`; years end July 1 |
+| `n_years` | int | Years of deaths used |
+| `published_deaths` | float | Census Bureau deaths summed over those years |
+| `reference_deaths` | float | Deaths the unscaled state schedule implies for the same years |
+| `mortality_scale` | float | `k`: county survival = state survival ** k; death rates about k times the state's |
+| `reference_geoid` | string | The schedule scaled (`36000`) |
+| `source`, `vintage`, `notes` | string | Deaths source and vintages; `notes` lists the years when one is skipped (2010) |
 
 ### `international_migration_history.parquet` (Notebook 07) — INTERNATIONAL_HISTORY_COLUMNS
 
@@ -308,9 +338,10 @@ assumed), `share` (the county's share of the US total), `share_years`,
 
 Total population per cohort county and year with one assumption changed
 from the baseline. Columns: `geoid`, `geography`, `year`, `variant`,
-`population`. Variants: `baseline`; the previous method; the 20-year
-window with international left in; three international paths; domestic
-worst and best five years; fertility 15% lower and higher. Replaces
+`population`. Variants: `baseline`; two earlier methods; one survival
+schedule for both migration and forecast; international left in the
+rates; three international paths; domestic worst and best five years;
+fertility 15% lower and higher. Replaces
 `county_forecasts_components.parquet`, which the pipeline no longer
 writes.
 
@@ -501,10 +532,11 @@ CSV copies of the four launch parquets described under `data_interim/`.
 `launch_summary.csv` covers all 62 NY counties; the other three cover
 Washington and the five validation counties.
 
-### `international_migration_assumptions.csv`, `county_forecast_sensitivity.csv`
+### `international_migration_assumptions.csv`, `county_forecast_sensitivity.csv`, `mortality_calibration.csv`
 
-CSV copies of `international_migration_assumptions.parquet` and
-`county_forecasts_sensitivity.parquet` (see above).
+CSV copies of `international_migration_assumptions.parquet`,
+`county_forecasts_sensitivity.parquet`, and
+`mortality_calibration.parquet` (see above).
 
 ### `washington_history.csv`
 

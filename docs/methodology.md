@@ -182,7 +182,7 @@ scenarios set `net_mig_delta` to the difference from the 20-year
 average, so every age's rate moves by the same amount.
 
 For Washington County (people a year on the 2025 household population):
-20-year average −68; worst stretch −212 (2012-2016); best stretch +105
+20-year average −20; worst stretch −166 (2012-2016); best stretch +147
 (2006-2010).
 
 The low and high scenarios move all three assumptions the same
@@ -317,6 +317,95 @@ the cohort-component engine can apply per year:
 Implementation: `popfc.models.mortality.survival_rates_from_life_table`.
 Optional `top_code_age` argument rebands a longer life table (say
 through age 100) to match the population data's top-code (age 85+).
+
+### County death rates — "state pattern, local level"
+
+**The problem.** Life tables exist for New York State, not for its
+counties. Applied to a county's population by age, the state schedule
+implies a number of deaths, and for many counties that number is far
+from the deaths the Census Bureau publishes. Over 2023-2025 published
+deaths were about 40% below the implied number in Manhattan, 25% to 30%
+above it in Montgomery and Chemung, and 16% above it in Washington
+County. Until 2026-12-02 the forecast used the state schedule anyway
+(and for Washington a USALEEP-adjusted schedule that implied death
+rates 5% *below* the state's). Washington's forecast deaths ran about
+20% below published deaths, and the residual method recorded the
+missing deaths as out-migration.
+
+**The fix.** We keep the state's age pattern and scale its level, one
+number `k` per county:
+
+> S_county(x) = S_state(x) ^ k
+
+Raising survival to the power `k` multiplies the death rate at every
+age by about `k`: `k = 1.16` means death rates about 16% above the
+state schedule at every age, for both sexes. We choose `k` so that the
+deaths the schedule implies equal the county's published deaths over a
+set of years:
+
+> Σ_years Σ_sex,age P(x, t) × [1 − S_state(x)^k]  =  Σ_years published deaths
+
+plus the year's births that do not survive to July 1. Published deaths
+are for all residents, so `P` here is the full population, prisoners
+included. This is the same idea as the fertility schedule: a reference
+age pattern, scaled to the county's own count of events.
+
+**Two scales per county, for two uses** (Notebook 07 §2b):
+
+- **Measuring past migration.** `k` matches the county's deaths summed
+  over the migration window (2006-2025, without 2010, which no Census
+  vintage covers as a full year). Migration is what is left of a
+  cohort's change after deaths, so the deaths have to be the ones that
+  happened.
+- **The forecast.** `k` matches the deaths of the last three years
+  (2023-2025). The forecast starts at today's death rates, as it starts
+  at today's fertility, and holds them to 2050.
+
+| County | k, 2006-2025 (measuring migration) | k, 2023-2025 (forecast) |
+|---|---|---|
+| Washington | 1.083 | 1.161 |
+| Saratoga | 0.911 | 0.871 |
+| Warren | 0.996 | 0.929 |
+| Rensselaer | 1.093 | 1.086 |
+| Essex | 0.988 | 1.056 |
+| Columbia | 0.966 | 0.873 |
+
+Across the 62 counties the forecast scale runs from 0.61 (New York
+County) to 1.29 (Montgomery County).
+
+**What the two scales do to the forecast.** If both uses shared one
+schedule, deaths and measured migration would offset exactly and the
+forecast would repeat each cohort's average change over the window
+whatever the schedule. With two, a county whose recent death rates
+differ from its 20-year average shows the difference: Washington's
+recent rates are about 7% higher than its average, which lowers its
+2050 population by about 600 people. Notebook 08 §5c reports the
+one-schedule alternative.
+
+**Check.** Forecast deaths in the first forecast year sit within 1% to
+7% of the 2023-2025 published average in the six counties (Washington
+786 against 777); the gap is population aging between 2024 and 2026.
+Notebook 08 §7a charts published deaths joined to forecast deaths.
+
+**Limits.**
+
+- One number per county. A county whose death rates differ from the
+  state's at some ages more than others keeps that difference in its
+  migration rates.
+- The scale depends on the population estimates by age, most of all at
+  ages 85 and over, where most deaths occur.
+- The scale for measuring migration is a 20-year average. Death rates
+  fell over the window and rose in 2021-2022, so single years of
+  measured migration carry some deaths; the 20-year total does not.
+- Death rates are held at their 2023-2025 level. No improvement is
+  assumed.
+- The back-test (Notebook 14) has not scored this change.
+
+Implementation: `popfc.models.mortality.calibrate_survival_to_deaths`,
+`expected_deaths`; `popfc.data.census.full_year_components` supplies
+published deaths and births without each vintage's three-month first
+year. Outputs: `survival_rates_county.parquet`,
+`mortality_calibration.parquet`.
 
 ### Age-specific fertility rates (ASFR) — "national pattern, local level"
 
@@ -465,6 +554,10 @@ the pairs run 2005-06 through 2024-25:
 
 > m(x, sex) = Σ_t [P(x+1, t+1) − I(x+1, t+1)] / Σ_t P(x, t) − S(x, sex)
 
+`S` is the county's survival schedule: the state's age pattern scaled
+to the county's published deaths over the window (see "County death
+rates").
+
 The sums run over the 20 pairs. Pooling divides summed end populations
 by summed start populations; it does not average 20 yearly ratios, so a
 year with few people in a cell cannot dominate.
@@ -483,10 +576,11 @@ count.
 
 **What the rate contains besides domestic migration.**
 
-- Local mortality that differs from the survival schedule used (NY
-  State). The forecast applies a county's rates with the same schedule
-  for most counties, so the difference carries through; Washington's
-  forecast uses a Washington-adjusted schedule, a small inconsistency.
+- Death rates that differ from the county's schedule at particular
+  ages. The schedule is the state's age pattern scaled to the county's
+  published deaths over the window (see "County death rates"), so total
+  deaths are right over the 20 years, but one scale per county cannot
+  match every age.
 - Errors in the population estimates, including the 2010-2019
   single-year ages that Notebook 14 fits to the intercensal age groups.
 - Errors in the international figures: the county totals are the
@@ -601,6 +695,14 @@ Batch 4b) records how the old method worked; the code is in git history
 before that date.
 
 ### USALEEP-based county mortality differentials (diagnostic only)
+
+**Status (2026-12-02).** From May to December 2026 the forecast used a
+USALEEP-adjusted schedule for Washington County. It implied death rates
+about 5% below the state's. The county's published deaths for 2023-2025
+are 16% above what the state schedule implies, so the forecast now
+scales the state schedule to published deaths for every county (see
+"County death rates"). USALEEP covers 2010-2015 and remains a
+diagnostic in Notebook 06.
 
 Batch 7 adds a tract-to-county life-table aggregator
 (`popfc.data.nchs.usaleep_county_life_table`) and uses it in Notebook
@@ -883,6 +985,7 @@ For full coverage details see `docs/data_dictionary.md`. Briefly:
 | NYSDOH Vital | County births by mother's age (2008+); county deaths by age group (2003+); Socrata API | Annual, lagging (births ~6mo, deaths ~24mo) | Cross-source audit vs PEP births/deaths in Notebook 02 — surfaces PEP coverage gaps (e.g., V2020 partial-year transition rows) |
 | ACS 5-year | Detailed county + MCD tables | Annual (current: 2020-2024) | Town age × sex (HP base); migration profiles (B07001, B06001) |
 | Cornell PAD | NY county projections (pre-pandemic) | Static | Benchmark for the engine's county forecasts |
+| Census PEP components (Vintages 2009, 2020, 2025) | County deaths and births per year, 2001 to the launch year | Annual | The level of each county's death rates (survival schedule scale) |
 | Census PEP Vintage 2009 | County components of change, 2000-2009 | Static | Net international migration history before 2010 |
 | Census 2023 National Projections | National net international migration by sex and single year of age, 2023-2100 | About every five years | Age and sex pattern of international migrants; long-run national level |
 
@@ -987,6 +1090,7 @@ We chose certain methodological branches and not others. For the record:
 | Hamilton-Perry for towns | Town-level CCM (data not available), regression with rural-classifier covariates |
 | Residual-method migration (county) | Direct measurement (not available), gravity models |
 | National-pattern + local-level ASFR | Per-county per-age ASFR estimation (too noisy at county scale) |
+| State survival pattern scaled to each county's published deaths | The state schedule unscaled (used until 2026-12-02); USALEEP-adjusted schedule for Washington (2010-2015 data; contradicted by recent deaths); county life tables (not published) |
 | Domestic migration rate per (age, sex) over a 20-year window; international migration as a stated number of people | One net rate over five years (used until 2026-12-02); separate domestic and international rates (Batch 4b, superseded) |
 | Pro-rata constraint (town → county) | IPF (matches marginals; planned future refinement) |
 | Scenarios from each county's best and worst five-year stretch (additive `net_mig_delta`) and a stated national level of international migration | Scalar multipliers (kept for back-compat; deprecated for migration) |

@@ -169,6 +169,21 @@ raw data lives in `data_raw/` (fetched via the download pipeline).
   Forecasts are identical before and after. **280 tests pass.** Details: `docs/changelog.md`,
   `docs/methodology.md` §"Domestic migration via the residual method"
   and §"International migration".
+- **Done 2026-12-02 on `feat/deaths-calibration` (pull request open; not
+  merged):** issue #29. The state survival schedule is scaled to each
+  county's published deaths (`calibrate_survival_to_deaths`, Notebook
+  07 §2b): once over the 20-year window, for measuring migration, and
+  once over 2023-2025, for the forecast. Washington's death rates are
+  16% above the state schedule (the USALEEP-adjusted schedule it used
+  before implied 5% below). Forecast deaths now join published deaths
+  (Washington 786 in 2026 against 777 a year in 2023-2025).
+  **Washington baseline 2050 is 49,142 (−17.2%; was 50,209)**; low
+  43,962, high 54,935. Nearly all of the decline is deaths exceeding
+  births; measured domestic migration is a net loss of about 20 a year
+  (was 68). **Awaiting the user's decision:** two schedules (as built)
+  or one schedule for both uses (Washington 49,767). **286 tests
+  pass.** Details: `docs/changelog.md`, `docs/methodology.md` §"County
+  death rates".
 - **Open issues:** #28 (the CCR cap floors survival at the oldest
   ages), #29 (engine deaths run about 20% below published deaths; the
   offsetting error is in old-age migration), #30 (special-population
@@ -561,7 +576,10 @@ Copy-paste into a new session to continue:
 > year (national level × county share). Washington baseline 2050 is **50,209**
 > (−15.4% from 59,353 in 2025; it was 54,224 with one net rate over 2020-2025).
 > The unused Batch 4b rate decomposition code is removed (pull requests #37 and
-> #38). All of this is on `main`. **280 tests pass**.
+> #38). All of that is on `main` (280 tests). **Death rates are scaled to each
+> county's published deaths (branch `feat/deaths-calibration`, 2026-12-02; check
+> whether its pull requests merged):** Washington baseline 2050 becomes
+> **49,142** (−17.2%); **286 tests pass** on that branch.
 >
 > **Where to find current state:** `docs/changelog.md` is the canonical
 > "what we did recently" record (newest first) — read it for the latest
@@ -606,7 +624,9 @@ Copy-paste into a new session to continue:
 > I confirmed the scenario definitions, the international path after 2035, and
 > the county-share years. Still open: the follow-ups in issue #36 (back-test the split;
 > revisit the 321,000 level when Vintage 2026 arrives in spring 2027; Whitehall).
-> Next: calibrate deaths (issue #29). Still open from 2026-05-29: a **new approach to the
+> Deaths are calibrated (issue #29, branch `feat/deaths-calibration`); the open
+> decision there is two survival schedules (as built) or one for both uses.
+> Next: back-test the split and the calibration (issue #36). Still open from 2026-05-29: a **new approach to the
 > town forecasts**. For
 > new analyses, add a new notebook (`notebooks/NN_<name>.ipynb` + companion
 > `_build_NN_*.py`) rather than modifying existing ones; cut a `feat/<descriptive>`

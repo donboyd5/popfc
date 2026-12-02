@@ -22,27 +22,14 @@ alone; negative means the opposite.
 
 ## Scenarios
 
-The scenario API exposes scalar knobs on each migration component plus
-fertility:
+The scenario API exposes three scalar knobs:
 
 - `asfr_multiplier` — uniform multiplier on ASFR.
-- `net_mig_multiplier` — uniform multiplier on the total net-migration
-  rate (when running without a component decomposition).
+- `net_mig_multiplier` — uniform multiplier on the migration rates.
 - `net_mig_delta` — additive shift to per-cohort migration rates.
-- `net_mig_dom_multiplier`, `net_mig_int_multiplier` — per-component
-  multipliers, only meaningful when `net_mig_components` is passed.
 
-Effective per-cohort rate (without decomposition):
+Effective per-cohort rate:
     `m_effective(x, s) = m_rate(x, s) × net_mig_multiplier + net_mig_delta`
-
-Effective per-cohort rate (with `net_mig_components`):
-    `m_effective(x, s) = m_dom(x, s) × dom_mult + m_int(x, s) × int_mult + delta`
-
-For Batch 4b: when `net_mig_components` is passed (a NET_MIGRATION_COMPONENTS
-frame from `popfc.models.migration.decompose_net_migration`), the engine
-uses the per-component cell rates instead of the single `m_rate` total.
-With all multipliers = 1.0 and delta = 0.0, m_dom + m_int = m_total per
-cell, so the baseline forecast is identical to the pre-Batch-4b engine.
 
 ## International migration as people
 
@@ -122,9 +109,6 @@ def _compile_inputs(
     asfr_multiplier: float,
     net_mig_multiplier: float,
     net_mig_delta: float = 0.0,
-    net_mig_components: pd.DataFrame | None = None,
-    net_mig_dom_multiplier: float = 1.0,
-    net_mig_int_multiplier: float = 1.0,
 ) -> _CompiledRates:
     """Turn the three input frames into fast lookup arrays."""
     # Survival arrays per sex.
@@ -171,64 +155,30 @@ def _compile_inputs(
     m_closed: dict[str, np.ndarray] = {}
     m_boundary: dict[str, float] = {}
 
-    use_components = net_mig_components is not None
-    if use_components:
-        nm_sub = net_mig_components[net_mig_components["geoid"] == net_mig_geoid]
-        rate_label = "net_mig_components"
-        closed_col_dom = "m_dom_rate"
-        closed_col_int = "m_int_rate"
-    else:
-        nm_sub = net_mig[net_mig["geoid"] == net_mig_geoid]
-        rate_label = "net_migration"
+    nm_sub = net_mig[net_mig["geoid"] == net_mig_geoid]
     if nm_sub.empty:
         raise ValueError(
-            f"_compile_inputs: no {rate_label} rows for geoid={net_mig_geoid!r}"
+            f"_compile_inputs: no net_migration rows for geoid={net_mig_geoid!r}"
         )
 
     for sex in ("M", "F"):
         m_sex = nm_sub[nm_sub["sex"] == sex]
         if m_sex.empty:
             raise ValueError(
-                f"_compile_inputs: missing {rate_label} for sex={sex!r}, "
+                f"_compile_inputs: missing net_migration for sex={sex!r}, "
                 f"net_mig_geoid={net_mig_geoid!r}"
             )
         closed_rows = m_sex[m_sex["band_type"] == "closed"]
-        if use_components:
-            dom = (
-                closed_rows.set_index("source_age")[closed_col_dom]
-                .astype(float).sort_index()
-                .reindex(range(0, top_code_age - 1)).fillna(0.0)
-            )
-            intl = (
-                closed_rows.set_index("source_age")[closed_col_int]
-                .astype(float).sort_index()
-                .reindex(range(0, top_code_age - 1)).fillna(0.0)
-            )
-            m_closed[sex] = (
-                dom.to_numpy() * net_mig_dom_multiplier
-                + intl.to_numpy() * net_mig_int_multiplier
-                + net_mig_delta
-            )
-            b = m_sex[m_sex["band_type"] == "boundary"]
-            if not b.empty:
-                m_boundary[sex] = (
-                    float(b[closed_col_dom].iloc[0]) * net_mig_dom_multiplier
-                    + float(b[closed_col_int].iloc[0]) * net_mig_int_multiplier
-                    + net_mig_delta
-                )
-            else:
-                m_boundary[sex] = net_mig_delta
-        else:
-            closed = (
-                closed_rows.set_index("source_age")["m_rate"].astype(float).sort_index()
-            )
-            full = closed.reindex(range(0, top_code_age - 1)).fillna(0.0)
-            m_closed[sex] = full.to_numpy() * net_mig_multiplier + net_mig_delta
-            b = m_sex[m_sex["band_type"] == "boundary"]
-            m_boundary[sex] = (
-                float(b["m_rate"].iloc[0]) * net_mig_multiplier + net_mig_delta
-                if not b.empty else net_mig_delta
-            )
+        closed = (
+            closed_rows.set_index("source_age")["m_rate"].astype(float).sort_index()
+        )
+        full = closed.reindex(range(0, top_code_age - 1)).fillna(0.0)
+        m_closed[sex] = full.to_numpy() * net_mig_multiplier + net_mig_delta
+        b = m_sex[m_sex["band_type"] == "boundary"]
+        m_boundary[sex] = (
+            float(b["m_rate"].iloc[0]) * net_mig_multiplier + net_mig_delta
+            if not b.empty else net_mig_delta
+        )
 
     # ASFR array indexed by mother's age REPRO_AGE_MIN..REPRO_AGE_MAX.
     asfr_grouped = (
@@ -373,9 +323,6 @@ def project_one_county(
     asfr_multiplier: float = 1.0,
     net_mig_multiplier: float = 1.0,
     net_mig_delta: float = 0.0,
-    net_mig_components: pd.DataFrame | None = None,
-    net_mig_dom_multiplier: float = 1.0,
-    net_mig_int_multiplier: float = 1.0,
     international: pd.DataFrame | None = None,
     scenario: str = "baseline",
     projection_vintage: str | None = None,
@@ -387,24 +334,12 @@ def project_one_county(
     the end of the year. Use it when `net_mig` holds domestic rates. A
     forecast year with no rows gets none.
 
-    Migration scenarios — two modes:
-
-    - **Total mode** (default, `net_mig_components=None`): the engine uses
-      the single `m_rate` column from `net_mig`. Effective rate:
+    Effective migration rate:
         m_effective(x, s) = m_rate(x, s) × net_mig_multiplier + net_mig_delta
-    - **Component mode** (pass `net_mig_components`): the engine uses the
-      decomposed `m_dom_rate` and `m_int_rate` columns. Effective rate:
-        m_effective(x, s) = m_dom × dom_mult + m_int × int_mult + delta
-      where dom_mult and int_mult default to 1.0 (baseline matches the
-      total-mode baseline exactly because m_dom + m_int = m_total per cell).
 
     `net_mig_delta` is the preferred way to express level shifts (e.g.,
     "if migration matched this historical 5-year window"); see
-    `popfc.models.migration.historical_reference_periods`. Per-component
-    multipliers are appropriate for "what if international slowed but
-    domestic held" style scenarios — note that counties flagged
-    ``p_dom_unstable`` in the components frame can produce large net swings
-    from small component multiplier changes.
+    `popfc.models.migration.migration_reference_windows`.
 
     Returns a long-format DataFrame conforming to PROJECTION_COLUMNS, with
     one row per (year, sex, age) including the base year.
@@ -414,18 +349,10 @@ def project_one_county(
     if net_mig_geoid is None:
         net_mig_geoid = geoid
     if projection_vintage is None:
-        if net_mig_components is not None:
-            projection_vintage = (
-                f"engine_v3_asfr_x{asfr_multiplier:.3f}"
-                f"_dom_x{net_mig_dom_multiplier:.3f}"
-                f"_int_x{net_mig_int_multiplier:.3f}"
-                f"_d{net_mig_delta:+.5f}"
-            )
-        else:
-            projection_vintage = (
-                f"engine_v2_asfr_x{asfr_multiplier:.3f}"
-                f"_netmig_x{net_mig_multiplier:.3f}_d{net_mig_delta:+.5f}"
-            )
+        projection_vintage = (
+            f"engine_v2_asfr_x{asfr_multiplier:.3f}"
+            f"_netmig_x{net_mig_multiplier:.3f}_d{net_mig_delta:+.5f}"
+        )
 
     rates = _compile_inputs(
         survival, asfr, net_mig,
@@ -436,9 +363,6 @@ def project_one_county(
         asfr_multiplier=asfr_multiplier,
         net_mig_multiplier=net_mig_multiplier,
         net_mig_delta=net_mig_delta,
-        net_mig_components=net_mig_components,
-        net_mig_dom_multiplier=net_mig_dom_multiplier,
-        net_mig_int_multiplier=net_mig_int_multiplier,
     )
 
     if geography is None:

@@ -761,6 +761,47 @@ fig.tight_layout()
 fig.savefig(FIG_DIR / "forecast_cohort_counties.png", dpi=150, bbox_inches="tight")
 plt.show()
 """),
+    md("""
+### 4c. The same six counties, indexed to the launch year
+
+Each county's population divided by its launch-year population, times
+100. All six panels share one vertical scale, so this is the chart for
+comparing counties: how far each has moved since 2005 and how far each
+scenario takes it by 2050.
+"""),
+    code("""
+base_pop = totals[(totals["scenario"] == "baseline") & (totals["year"] == BASE_YEAR)].set_index("geoid")["population"].astype(float)
+
+fig, axes = plt.subplots(2, 3, figsize=(15, 8), sharex=True, sharey=True)
+axes = axes.flatten()
+for ax, (geoid, name) in zip(axes, COHORT.items()):
+    hist_sub = hist_cohort[hist_cohort["geoid"] == geoid].sort_values("year")
+    ax.plot(hist_sub["year"], 100 * hist_sub["population"].astype(float) / base_pop[geoid],
+            color="black", linewidth=1.4, label="historical")
+    sub = totals[totals["geoid"] == geoid]
+    for scen in ["low", "baseline", "high"]:
+        s = sub[sub["scenario"] == scen].sort_values("year")
+        idx = 100 * s["population"].astype(float) / base_pop[geoid]
+        ax.plot(s["year"], idx, color=colors[scen], linewidth=1.4, label=scen)
+        ax.annotate(f"{idx.iloc[-1]:.0f}", (END_YEAR, idx.iloc[-1]), xytext=(4, 0),
+                    textcoords="offset points", fontsize=8, color=colors[scen], va="center",
+                    annotation_clip=False)
+    ax.axhline(100, color="black", linewidth=0.6, alpha=0.5)
+    ax.axvline(BASE_YEAR, color="black", linewidth=0.6, alpha=0.4)
+    ax.axvspan(SPECULATIVE_AFTER, 2050, color="grey", alpha=0.06, zorder=0)
+    ax.axvline(SPECULATIVE_AFTER, color="grey", linestyle=":", linewidth=0.7, alpha=0.6)
+    ax.set_title(f"{name} ({geoid})", fontsize=10)
+    ax.grid(True, alpha=0.3)
+axes[0].legend(loc="lower left", fontsize=8)
+for ax in axes[-3:]:
+    ax.set_xlabel("year")
+for ax in axes[::3]:
+    ax.set_ylabel(f"population index ({BASE_YEAR} = 100)")
+fig.suptitle(f"Cohort county forecasts indexed to {BASE_YEAR} = 100 — low / baseline / high scenarios", y=1.00)
+fig.tight_layout()
+fig.savefig(FIG_DIR / "forecast_cohort_counties_indexed.png", dpi=150, bbox_inches="tight")
+plt.show()
+"""),
     # ---------------------------------------------------------------
     md("""
 ## 5. Cohort summary — 2050 outcomes

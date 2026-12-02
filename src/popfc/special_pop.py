@@ -72,6 +72,31 @@ def special_population_totals(special: pd.DataFrame) -> pd.DataFrame:
     return special.groupby(["geoid", "year"], as_index=False)["population"].sum()
 
 
+def hold_special_population_outside_range(
+    special: pd.DataFrame, years: range | list[int]
+) -> pd.DataFrame:
+    """Extend a special population to `years` it does not cover.
+
+    Years before a geography's first count repeat the first count; years
+    after its last repeat the last. Use when a history reaches back before
+    the special-population data begin: the level is then assumed flat, so
+    its true changes in those years stay in measured migration.
+    """
+    keys = ["geoid", "sex", "age"]
+    have = sorted(int(y) for y in special["year"].unique())
+    first, last = have[0], have[-1]
+    frames = [special]
+    for y in years:
+        if y < first:
+            frames.append(special[special["year"] == first].assign(year=int(y)))
+        elif y > last:
+            frames.append(special[special["year"] == last].assign(year=int(y)))
+    out = pd.concat(frames, ignore_index=True)
+    return out.sort_values(["geoid", "year", "sex", "age"]).reset_index(drop=True)[
+        [c for c in special.columns if c in (*keys, "year", "population")]
+    ]
+
+
 def subtract_special_population(
     pop: pd.DataFrame,
     special: pd.DataFrame,

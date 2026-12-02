@@ -558,3 +558,95 @@ def load_census_sya(
         }))
     out = pd.concat(frames, ignore_index=True)
     return enforce_agesex_long_schema(out)
+
+
+# ---------------------------------------------------------------------------
+# Intercensal 2010-2020 county population by sex and 5-year age group
+# ---------------------------------------------------------------------------
+
+DEFAULT_CC_INTERCENSAL_2010_2020 = (
+    CENSUS_DIR / "2010-2020" / "intercensal" / "cc-est2020int-agesex-36.csv"
+)
+CC_INTERCENSAL_URL = (
+    "https://www2.census.gov/programs-surveys/popest/datasets/2010-2020/"
+    "intercensal/county/asrh/cc-est2020int-agesex-36.csv"
+)
+
+CC_INTERCENSAL_COLUMNS: list[str] = [
+    "state_fips", "county_fips", "geoid", "geography", "year", "kind", "sex",
+    "age_band_start", "age_band_end", "population", "source", "vintage", "notes",
+]
+
+# YEAR codes in cc-est2020int-agesex. Codes 2-11 match the NYSDOL intercensal
+# county totals to the person for all 62 NY counties (checked 2026-12-01).
+# Code 1 is the April 1, 2010 estimates base. Code 12 is a 2020 value that
+# matches neither the 2020 census count nor the Vintage 2025 July 1, 2020
+# estimate, so the loader leaves it out (None).
+CC_INTERCENSAL_YEAR_MAP: dict[int, tuple[int, str] | None] = {
+    1: (2010, "estimates_base"),
+    **{code: (2008 + code, "intercensal") for code in range(2, 12)},
+    12: None,
+}
+
+_CC_BANDS: list[tuple[str, int, int]] = [
+    *[(f"AGE{lo}{lo + 4}", lo, lo + 4) for lo in range(0, 85, 5)],
+    ("AGE85PLUS", 85, 999),
+]
+
+
+def load_cc_intercensal_agesex(
+    path: Path | str = DEFAULT_CC_INTERCENSAL_2010_2020,
+    state_filter: str | None = "36",
+    year_map: dict[int, tuple[int, str] | None] | None = None,
+    vintage: str = "cc_est2020int",
+) -> pd.DataFrame:
+    """Load intercensal county population by sex and 5-year age group.
+
+    These are the Census Bureau's 2010-2019 estimates revised to agree with
+    both the 2010 and the 2020 census. Returns `CC_INTERCENSAL_COLUMNS`, one
+    row per (county, year, kind, sex, age group); the open group starts at
+    85 and has `age_band_end = 999`.
+    """
+    year_map = CC_INTERCENSAL_YEAR_MAP if year_map is None else year_map
+    raw = read_csv_strings(path)
+    sumlev_norm = raw["SUMLEV"].astype(str).str.lstrip("0").replace("", "0")
+    df = raw[sumlev_norm == str(SUMLEV_COUNTY)].copy()
+    if state_filter is not None:
+        df = df[df["STATE"].astype(int) == int(state_filter)].copy()
+    df = add_geoid_columns(df, state_col="STATE", county_col="COUNTY")
+
+    code = coerce_numeric(df["YEAR"], label="cc_intercensal/year_code", dtype="Int64")
+    unknown = sorted(int(c) for c in code.dropna().unique() if int(c) not in year_map)
+    if unknown:
+        import warnings
+        warnings.warn(
+            f"cc_intercensal: unmapped YEAR codes {unknown}; rows dropped",
+            stacklevel=2,
+        )
+    mapped = code.map(lambda v: year_map.get(int(v)) if pd.notna(v) else None)
+    keep = mapped.notna()
+    df, mapped = df[keep], mapped[keep]
+
+    frames = []
+    for stem, lo, hi in _CC_BANDS:
+        for suffix, sex in (("MALE", "M"), ("FEM", "F")):
+            col = f"{stem}_{suffix}"
+            frames.append(pd.DataFrame({
+                "state_fips": df["state_fips"].to_numpy(),
+                "county_fips": df["county_fips"].to_numpy(),
+                "geoid": df["geoid"].to_numpy(),
+                "geography": df["CTYNAME"].to_numpy(),
+                "year": mapped.map(lambda t: t[0]).astype(int).to_numpy(),
+                "kind": mapped.map(lambda t: t[1]).to_numpy(),
+                "sex": sex,
+                "age_band_start": lo,
+                "age_band_end": hi,
+                "population": coerce_numeric(df[col], label=f"cc_intercensal/{col}").to_numpy(),
+                "source": "census_pep",
+                "vintage": vintage,
+                "notes": "",
+            }))
+    out = pd.concat(frames, ignore_index=True)
+    return out[CC_INTERCENSAL_COLUMNS].sort_values(
+        ["geoid", "year", "kind", "sex", "age_band_start"]
+    ).reset_index(drop=True)

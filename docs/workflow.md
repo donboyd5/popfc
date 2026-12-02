@@ -221,6 +221,22 @@ of decline into natural change vs net migration; age pyramid 2024 vs
 2050; per-town table and trajectory chart; town shares of county. Last
 cell regenerates `data_final/`.
 
+### 14 — County back-test (standalone; not in `make run-all`)
+
+**Reads:** `county_agesex.parquet`, `population_reconciled.parquet`,
+`special_population.parquet`, `life_tables.parquet`,
+`county_forecasts.parquet`; NCHS bridged-race files and the Census
+intercensal age file (fetched on first run, about 135 MB)
+**Writes:** `county_agesex_history.parquet`,
+`county_backtest_totals.parquet`, `county_backtest_age_error.parquet`,
+`notebooks/figures/backtest_*.png`
+**Method:** launches the county method from every year 1995-2024 for
+all 62 counties with migration windows of 5, 10, 15, and 20 years, and
+scores each forecast against published totals and age structure. Also
+projects Washington County from 2025 under each window. Run it after
+`make run-all`:
+`.venv/bin/jupyter nbconvert --to notebook --execute notebooks/14_county_backtest.ipynb --output 14_county_backtest.ipynb`
+
 ------------------------------------------------------------------------
 
 ## Dependencies between notebooks

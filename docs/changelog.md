@@ -11,6 +11,114 @@ the substantive changes. Entries are newest first.
 
 ---
 
+## 2026-12-01 — `feat/county-backtest` (pull request open, not yet merged)
+
+**Adds a back-test of the county method. Production forecasts are
+unchanged.** The question behind it: the baseline carries forward
+migration measured over 2020-2025 alone, which for Washington County is
+the best five years since 2010. Is five years the right basis for a
+25-year forecast?
+
+**New data.**
+
+- `popfc.data.nchs_bridged`: county population by sex and single year
+  of age, July 1 of 1990-2020, every NY county, from the NCHS
+  bridged-race national files. The loader's reading of the fixed-width
+  layout matches the Washington export the project already had in all
+  5,332 cells, and matches Census county totals for all 62 counties,
+  2000-2020. The files are 135 MB and stay out of git.
+- `popfc.data.census.load_cc_intercensal_agesex`: the Census Bureau's
+  2010-2019 intercensal county estimates by sex and 5-year age group.
+- `data_interim/county_agesex_history.parquet` (Notebook 14 §1): one
+  series, 1990-2025. The 2010-2019 single-year ages were never revised
+  after the 2020 census, so Notebook 14 fits them to the intercensal
+  age groups and labels them `controlled`. The fit typically moves an
+  age group by 3% and by more than 9% for one group in ten.
+
+**New code.** `popfc.backtest`: the production arithmetic on arrays
+(tested against `project_one_county` to rounding error), a runner that
+launches from every year 1995-2024 with any set of methods, naive
+benchmarks, and error summaries. Notebook 14 runs it and writes eight
+figures to `notebooks/figures/backtest_*.png`.
+
+**Findings** (62 counties, launch years 2010-2020, error of the total
+population).
+
+| Migration window | Mean absolute error at 5 years | at 10 years | at 15 years |
+|---|---|---|---|
+| 5 years (production) | 1.7% | 3.7% | 4.4% |
+| 10 years | 1.8% | 3.1% | 4.5% |
+| 15 years | 1.6% | 2.9% | 3.9% |
+| 20 years | 1.6% | 3.0% | 4.4% |
+| No change from launch | 2.2% | 3.8% | 5.2% |
+
+- **A five-year window is as good as any at five years and the worst of
+  the four at ten.** Fifteen and twenty years do best and cannot be
+  told apart. The 20-year window is closer than the 5-year window at
+  ten years in 41 of 62 counties. The 15-year column rests on one
+  launch year.
+- **Pooled rates are a small, consistent gain.** A cohort's summed end
+  population over its summed start population beats the average of
+  yearly ratios at every window (20-year window at ten years: 2.8%
+  against 3.0%) and removes most of the upward lean. Averaging ratios
+  of small numbers leans high.
+- **The method's strength is age structure.** At ten years about 3% of
+  people are in the wrong sex × age group, against 8% for holding the
+  age structure fixed. On the total it beats "no change" modestly for
+  launches since 2010 and not at all over 2000-2020.
+- **Setting prisoners aside did not improve past accuracy.** The state
+  prison population fell from 62,600 (2008) to 32,400 (2025), year
+  after year. Leaving prisoners in carried that decline forward, which
+  happened to be right; holding them flat missed it (28 prison
+  counties, 15-year window, ten years: 3.4% against 3.1%). The
+  set-aside stays, because Washington's remaining 640 prisoners cannot
+  fall by 300 a year for 25 years, but the prison level is best treated
+  as an explicit scenario.
+- **Institutions drive the worst misses**: Franklin, Seneca, Greene
+  (prisons), Jefferson (Fort Drum).
+- **How far off to expect to be** (counties of 20,000-150,000, 20-year
+  pooled window): half of ten-year forecasts landed within 1.9% and 80%
+  within 4.0%; at 15 years, 2.9% and 5.7%.
+
+**Washington County.** Its migration runs in stretches of about a
+decade: −172 a year (1991-2002), +181 (2003-2010), −171 (2011-2020),
++65 (2021-2025). A five-year window sees one stretch. Back-test
+forecasts of 2025 launched in 2005 and 2010 with the five-year window
+were about 67,000 against a published 59,353.
+
+| From a 2025 launch | 2050 | Change |
+|---|---|---|
+| Production baseline (Notebook 08) | 54,224 | −8.6% |
+| Back-test engine, 5-year window | 53,927 | −9.1% |
+| 10-year window | 50,544 | −14.8% |
+| 15-year window | 49,308 | −16.9% |
+| 20-year window | 50,978 | −14.1% |
+| 20-year window, pooled | 50,019 | −15.7% |
+| No migration | 50,977 | −14.1% |
+
+**Decision pending (the owner's).** Whether the production baseline
+moves to a longer window. Recommendation on file: 20 years, pooled.
+
+**Limits.** The test uses today's revised history, not what a
+forecaster had at the time. Launch years overlap and counties share
+statewide shocks, so the evidence is thinner than the forecast count
+suggests. A 20-year window can be tested only from 2010. Before 2008
+the prison population is held at its 2008 level.
+
+**Tests:** 279 pass (16 new). `data_raw/MANIFEST.toml` regenerated (136
+files).
+
+---
+
+## 2026-12-01 — Merges to `main` now go through GitHub pull requests
+
+`CLAUDE.md` rule 4 changed (pull request #31): every merge to `main` is
+a pull request merged on GitHub with a merge commit; code and docs go
+in separate pull requests; each description states what was run. The
+four fully merged feature branches were deleted.
+
+---
+
 ## 2026-12-01 — `feat/household-migration` (merged to main 2026-12-01)
 
 Branches from `feat/town-launch-2025`. **Changes the county forecast

@@ -11,7 +11,7 @@ the substantive changes. Entries are newest first.
 
 ---
 
-## 2026-12-02 — `feat/deaths-calibration` (pull request open, not merged)
+## 2026-12-02 — `feat/deaths-calibration` (merged 2026-12-02, pull requests #40 and #41)
 
 **Changes the production forecast.** Closes issue #29: the county
 engine's implied deaths ran about 20% below published deaths for
@@ -42,7 +42,7 @@ the 62 counties `k` runs from 0.61 (New York County) to 1.29
 | Essex | 0.988 | 1.056 | 506 | 524 |
 | Columbia | 0.966 | 0.873 | 708 | 751 |
 
-**A choice inside the fix.** The issue proposed one schedule for both
+**A choice inside the fix (the user confirmed two schedules on 2026-12-02).** The issue proposed one schedule for both
 uses. That makes the forecast's deaths right at launch, and leaves its
 total where the cohort method puts it (deaths and migration offset).
 We use two schedules instead: migration measured against the deaths
